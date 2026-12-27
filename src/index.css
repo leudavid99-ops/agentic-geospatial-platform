@@ -59,6 +59,12 @@
 
 .splitter-x { width: 5px; background: var(--color-deep); }
 .splitter-y { height: 5px; background: var(--color-deep); }
+.splitter-x, .splitter-y { position: relative; z-index: 10; }
+/* A wider area than the visible line reacts to the mouse, and a grip shows that the line can be dragged. */
+.splitter-x::before { content: ''; position: absolute; inset: 0 -5px; }
+.splitter-x::after, .splitter-y::after { content: ''; position: absolute; top: 50%; left: 50%; translate: -50% -50%; border-radius: 2px; background: var(--color-soft); }
+.splitter-x::after { width: 3px; height: 40px; }
+.splitter-y::after { width: 40px; height: 3px; }
 .splitter-x:hover, .splitter-y:hover,
 .splitter-x[data-separator='active'], .splitter-y[data-separator='active'] { background: var(--color-shoal); }
 .splitter-x:focus-visible, .splitter-y:focus-visible { outline: none; background: var(--color-shoal); }

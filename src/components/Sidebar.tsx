@@ -95,10 +95,11 @@ export function Sidebar({ floating }: { floating: boolean }) {
       {floating && tab && <button type="button" aria-label={t('Close panel')} className="absolute inset-0 z-20 bg-deep/60" onClick={close} />}
       {!floating && tab && <Edge panel={aside} onResize={resize} />}
       <aside
-        ref={aside} style={floating ? undefined : { width, maxWidth: 'max(15rem, calc(100% - 40rem))' }}
+        ref={aside} style={{ width, maxWidth: floating ? 'calc(100% - 2.5rem)' : 'max(15rem, calc(100% - 32rem))' }}
         aria-label={tab ? t(tab.label) : undefined} hidden={!tab}
-        className={`shrink-0 flex-col bg-shelf ${tab ? 'flex' : ''} ${floating ? 'absolute inset-y-0 right-0 z-30 w-72 border-l border-line' : ''}`}
+        className={`shrink-0 flex-col bg-shelf ${tab ? 'flex' : ''} ${floating ? 'absolute inset-y-0 right-0 z-30' : ''}`}
       >
+        {floating && tab && <div className="absolute inset-y-0 right-full flex"><Edge panel={aside} onResize={resize} /></div>}
         <header className="flex h-9 shrink-0 items-center justify-between border-b border-line pr-1 pl-3">
           <h2 className="font-semibold">{tab && t(tab.label)}</h2>
           <IconButton icon={X} label={t('Close panel')} onClick={close} />
