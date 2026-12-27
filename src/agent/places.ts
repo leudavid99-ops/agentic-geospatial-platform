@@ -6,6 +6,7 @@ import { CANTONS, localName, ownerBox, ownerIn, ownerName } from '../geoservices
 import { findLayer } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
 import type { BBox } from '../types.ts';
+import { currentPerimeter } from '../store/perimeter.ts';
 import { fold } from './osmKinds.ts';
 
 export interface Place {
@@ -33,6 +34,11 @@ function drawnPlace(): Place | null {
   const area = unionAll(polygons);
   return area && { label: t('drawn area'), bbox: turf.bbox(area) as BBox, area, boundary: true };
 }
+const PERIMETER = /^(the |der |dem )?(projekt|project )?perimeter$/;
+function perimeterPlace(): Place | null {
+  const area = currentPerimeter();
+  return area && { label: t('Perimeter'), bbox: turf.bbox(area) as BBox, area, boundary: true };
+}
 
 const cache = new Map<string, Place>();
 
@@ -40,8 +46,13 @@ const cache = new Map<string, Place>();
 export async function resolvePlace(text: string | undefined, signal: AbortSignal): Promise<Place> {
   const query = text?.trim() ?? '';
   const key = fold(query);
-  if (!key) return drawnPlace() ?? viewPlace();
+  if (!key) return perimeterPlace() ?? drawnPlace() ?? viewPlace();
   if (VIEW.test(key)) return viewPlace();
+  if (PERIMETER.test(key)) {
+    const place = perimeterPlace();
+    if (!place) throw new Error(t('There is no perimeter yet. Draw one under Tools first.'));
+    return place;
+  }
   if (DRAWN.test(key)) {
     const drawn = drawnPlace();
     if (!drawn) throw new Error(t('Nothing is drawn yet. Draw a box or polygon on the map first.'));

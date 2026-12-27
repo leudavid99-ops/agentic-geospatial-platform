@@ -141,7 +141,9 @@ export interface TileLayer extends LayerBase {
 
 export type Layer = VectorLayer | RasterLayer | TileLayer;
 
-export type DrawMode = 'select' | 'point' | 'linestring' | 'polygon' | 'rectangle';
+export type DrawMode = 'select' | 'point' | 'linestring' | 'polygon' | 'rectangle' | PerimeterMode;
+/** Shapes drawn in these modes make up the project perimeter. */
+export type PerimeterMode = 'perimeter' | 'perimeter-box';
 export type DrawnFeature = Feature<Geometry, { mode?: string }>;
 
 export interface TablePreview {

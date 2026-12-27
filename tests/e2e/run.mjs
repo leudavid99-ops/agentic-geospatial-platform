@@ -572,6 +572,77 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
       server.close();
     }
   },
+
+  /** Draw a perimeter, load data into it, evaluate, edit, keep and remove. */
+  async perimeter({ page }) {
+    await ask(page, 'Zoome auf Basel SBB');
+    await page.waitForTimeout(1500);
+    await openPanel(page, 'Tools');
+    const tool = page.getByRole('region', { name: 'Perimeter' });
+    await tool.getByRole('button', { name: 'Polygon', exact: true }).click();
+    for (const [x, y] of [[0.35, 0.3], [0.68, 0.35], [0.62, 0.7], [0.3, 0.65], [0.3, 0.65]]) await clickMap(page, x, y);
+    await page.keyboard.press('Enter');
+    const size = tool.getByTestId('perimeter-size');
+    await size.waitFor();
+    const drawn = await size.innerText();
+    assert.match(drawn, /ha|km²/);
+
+    // More than the perimeter is loaded, but only the perimeter is shown.
+    const r = await ask(page, 'Load all buildings and roads in the map view');
+    assert(r.steps.every((s) => s === 'done'), r.text);
+    const buildings = tool.getByRole('article', { name: 'Buildings' });
+    await buildings.getByText(/ha|m²/).first().waitFor();
+    const [inside, total] = (await buildings.getByText(/ of /).innerText()).replaceAll(',', '').match(/\d+/g).map(Number);
+    assert(inside > 0 && inside < total, `${inside} of ${total}`);
+    await buildings.getByRole('combobox').selectOption({ index: 1 });
+    await page.waitForTimeout(1500);
+    await shoot(page, 'perimeter');
+
+    await tool.getByLabel('Objects at the edge').selectOption('inside');
+    await page.waitForFunction((n) => {
+      const text = document.querySelector('[aria-label=Buildings] span')?.textContent ?? '';
+      return Number(text.replaceAll(',', '').match(/\d+/)?.[0]) < n;
+    }, inside);
+    await tool.getByLabel('Objects at the edge').selectOption('cut');
+
+    // A click inside reaches the data, not the perimeter: dragging moves the map and leaves the shape.
+    const canvas = await page.locator('.maplibregl-canvas').first().boundingBox();
+    const drag = async (x, y, dx, dy) => {
+      const [px, py] = [canvas.x + canvas.width * x, canvas.y + canvas.height * y];
+      await page.mouse.move(px, py);
+      await page.mouse.down();
+      await page.mouse.move(px + dx / 2, py + dy / 2, { steps: 8 });
+      await page.mouse.move(px + dx, py + dy, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+    };
+    await clickMap(page, 0.5, 0.5);
+    assert.equal(await size.innerText(), drawn);
+    await tool.getByRole('button', { name: 'Move corners' }).click();
+    await page.waitForTimeout(300);
+    await drag(0.35, 0.3, -60, -40);
+    assert.notEqual(await size.innerText(), drawn, 'dragging a corner changed nothing');
+    await shoot(page, 'perimeter-edit');
+    const edited = await size.innerText();
+    await tool.getByRole('button', { name: 'Finish editing' }).click();
+    await page.waitForTimeout(300);
+    await clickMap(page, 0.5, 0.5);
+    await drag(0.5, 0.5, 40, 30);
+    assert.equal(await size.innerText(), edited, 'the locked perimeter moved');
+
+    const [file] = await Promise.all([page.waitForEvent('download'), tool.getByRole('button', { name: 'Save evaluation as CSV' }).click()]);
+    const table = await readFile(await file.path(), 'utf8');
+    assert.match(table, /Buildings,/);
+
+    await tool.getByLabel('Map around it').selectOption('hide');
+    await page.waitForTimeout(800);
+    await shoot(page, 'perimeter-only');
+    await tool.getByRole('button', { name: 'Keep selection as new layers' }).click();
+    await has(page, 'Buildings (Perimeter)');
+    await openPanel(page, 'Tools');
+    await tool.getByRole('button', { name: 'Remove perimeter' }).click();
+    await size.waitFor({ state: 'detached' });
+  },
 };
 
 async function runTest(name) {

@@ -1,5 +1,5 @@
 import {
-  MapPin, MousePointer2, Pentagon, Ruler, Spline, SquareDashed, Trash2, type LucideIcon,
+  Crop, MapPin, MousePointer2, Pentagon, Ruler, Spline, SquareDashed, Trash2, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { BASEMAPS, type BasemapId } from '../config.ts';
@@ -11,7 +11,8 @@ import { measure } from '../geo/tools.ts';
 import { t } from '../i18n.ts';
 import { isBackground, useLayers } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
-import { errorText, notify } from '../store/workspace.ts';
+import { usePerimeter } from '../store/perimeter.ts';
+import { errorText, notify, openPanel } from '../store/workspace.ts';
 import type { DrawMode } from '../types.ts';
 import { MapFrame } from './MapFrame.tsx';
 import { IconButton } from './ui.tsx';
@@ -25,6 +26,8 @@ const TOOLS: { mode: DrawMode; icon: LucideIcon; label: string }[] = [
 ];
 const HINTS: Partial<Record<DrawMode, string>> = {
   rectangle: 'Click two opposite corners.',
+  perimeter: 'Click to add corners. Click the first corner to finish.',
+  'perimeter-box': 'Click two opposite corners.',
   polygon: 'Click to add corners. Click the first corner to finish.',
   linestring: 'Click to add points. Click the last point to finish.',
   point: 'Click to place a point.',
@@ -41,6 +44,7 @@ export function MapPane() {
     return destroy;
   }, []);
   const last = drawn.at(-1);
+  const limited = usePerimeter((s) => !!s.area && s.only);
 
   return (
     <section aria-label={t('Map')} className="relative h-full bg-deep">
@@ -51,6 +55,7 @@ export function MapPane() {
           <IconButton key={tool.mode} icon={tool.icon} label={t(tool.label)} active={drawMode === tool.mode && !(measuring && tool.mode === 'linestring')} onClick={() => setDrawMode(tool.mode)} />
         ))}
         <IconButton icon={Ruler} label={t('Measure distance')} active={measuring && drawMode === 'linestring'} onClick={() => setDrawMode('linestring', true)} />
+        <IconButton icon={Crop} label={t('Perimeter')} active={limited} onClick={() => openPanel('tools')} />
         <IconButton icon={Trash2} label={t('Clear drawings')} disabled={!drawn.length} onClick={clearDrawings} />
       </div>
       <BasemapPicker basemap={basemap} />

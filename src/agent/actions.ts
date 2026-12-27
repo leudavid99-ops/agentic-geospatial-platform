@@ -11,12 +11,14 @@ import { ownerBox, ownerIn, ownerName } from '../geoservices/owners.ts';
 import { loadCatalog, searchCatalog } from '../geoservices/catalog.ts';
 import type { ServiceType } from '../geoservices/types.ts';
 import { applyTool, formatArea, formatLength, solid, TOOLS, type ToolId } from '../geo/tools.ts';
+import { areaOf, lengthOf } from '../geo/planar.ts';
 import { selectedFrom } from '../geo/provenance.ts';
 import { getLanguage, t } from '../i18n.ts';
 import { COMPOSITES, compose, compositeName, DATASETS, aboutImage, searchItems, type CompositeId } from '../stac/stac.ts';
 import { useConsole } from '../store/console.ts';
 import { addVector, allLayers, findLayer, patchLayer, patchRasterStyle, patchVectorStyle, removeLayer } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
+import { addPerimeterLayer } from '../store/perimeter.ts';
 import type { ConsoleEntry, Language, Layer, Metadata, RampName, VectorLayer, VectorRenderer } from '../types.ts';
 import { loadOsm } from './osm.ts';
 import { fold, kindById, kindsIn, OSM_KINDS } from './osmKinds.ts';
@@ -73,9 +75,9 @@ const num = (n: number) => n.toLocaleString(getLanguage());
 const str = (v: unknown) => (v == null ? '' : String(v));
 const AREA = {
   type: 'string',
-  description: 'Where: a place name such as "Bern" or "Zürich Altstadt", "view" for the visible map, "drawn" for the shape the user drew, or a layer name.',
+  description: 'Where: a place name such as "Bern" or "Zürich Altstadt", "view" for the visible map, "drawn" for the shape the user drew, "perimeter" for the project perimeter, or a layer name.',
 };
-const LAYER = { type: 'string', description: 'Exact name of a vector layer, or "drawn" for the shapes the user drew.' };
+const LAYER = { type: 'string', description: 'Exact name of a vector layer, "drawn" for the shapes the user drew, or "perimeter" for the project perimeter.' };
 
 const CANTON = { type: 'string', description: 'Swiss canton, such as "Zürich", or a publisher such as "swisstopo" or "Stadt Zürich"' };
 const CANTON_BOX = (owner: string) => (owner.startsWith('KT_') ? ownerBox(owner) : null);
@@ -107,6 +109,7 @@ export function vectorInput(text: unknown): VectorLayer {
     if (!drawn.length) throw new Error(t('Nothing is drawn yet. Draw a box or polygon on the map first.'));
     return addVector({ type: 'FeatureCollection', features: structuredClone(drawn).map((f, i) => ({ ...f, properties: { id: i + 1 } })) }, { name: t('Drawn shapes'), origin: 'tool', provenance: { kind: 'own' } });
   }
+  if (/^perimeter$/i.test(str(text)) && !findLayer(str(text))) return addPerimeterLayer();
   const layer = need(text);
   if (layer.kind === 'vector') return layer;
   throw new Error(t('"{name}" is an image. This needs a vector layer.', { name: layer.name }));
@@ -123,8 +126,8 @@ const objects = (n: number) => (n === 1 ? t('1 object') : t('{n} objects', { n: 
 export function totals(data: FeatureCollection<Geometry | null>): { count: number; length_m: number; area_m2: number } {
   let [length, area] = [0, 0];
   for (const f of solid(data)) {
-    if (f.geometry.type.endsWith('LineString')) length += turf.length(f, { units: 'meters' });
-    else if (f.geometry.type.endsWith('Polygon')) area += turf.area(f);
+    if (f.geometry.type.endsWith('LineString')) length += lengthOf(f);
+    else if (f.geometry.type.endsWith('Polygon')) area += areaOf(f);
   }
   return { count: data.features.length, length_m: Math.round(length), area_m2: Math.round(area) };
 }
@@ -588,10 +591,10 @@ export const ACTIONS: Action[] = [
       const place = await resolvePlace(str(a.place), c.signal);
       if (!place.boundary) throw new Error(t('No boundary was found for "{place}".', { place: place.label }));
       const name = `${t('Boundary')}, ${place.label}`;
-      const layer = addVector({ ...place.area, properties: { name: place.label, area_km2: Number((turf.area(place.area) / 1e6).toFixed(2)) } }, { name, origin: 'osm', metadata: OSM_SOURCE, style: { color: '#e2679a', fillOpacity: 0.08, lineWidth: 2 } });
+      const layer = addVector({ ...place.area, properties: { name: place.label, area_km2: Number((areaOf(place.area) / 1e6).toFixed(2)) } }, { name, origin: 'osm', metadata: OSM_SOURCE, style: { color: '#e2679a', fillOpacity: 0.08, lineWidth: 2 } });
       if (!place.view) fitBounds(place.bbox);
       c.update({ layer: name });
-      return { text: formatArea(turf.area(place.area)), data: { ...about(layer), area_m2: Math.round(turf.area(place.area)) } };
+      return { text: formatArea(areaOf(place.area)), data: { ...about(layer), area_m2: Math.round(areaOf(place.area)) } };
     },
   },
   {

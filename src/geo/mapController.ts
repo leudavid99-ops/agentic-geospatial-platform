@@ -1,4 +1,5 @@
 import type { Layer as DeckLayer } from '@deck.gl/core';
+import { booleanPointInPolygon } from '@turf/turf';
 import type { Geometry, Position } from 'geojson';
 import {
   addProtocol, Map as MapLibreMap, NavigationControl, Popup, ScaleControl, setWorkerUrl,
@@ -14,9 +15,12 @@ import { BASEMAPS, DECK_POINT_THRESHOLD } from '../config.ts';
 import { featureInfo, serviceTile, TILE } from '../geoservices/tiles.ts';
 import { allLayers, findLayer, useLayers } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
+import { imageLimit, isPerimeter, layerInPerimeter, usePerimeter } from '../store/perimeter.ts';
 import { errorText, notify } from '../store/workspace.ts';
-import type { BBox, DrawMode, DrawnFeature, Layer, RasterLayer, VectorLayer } from '../types.ts';
+import type { BBox, DrawMode, DrawnFeature, Layer, PerimeterMode, RasterLayer, VectorLayer } from '../types.ts';
+import { clipTile } from './clipTile.ts';
 import { isPointLayer } from './features.ts';
+import { outsideOf } from './perimeter.ts';
 import { hexToRgb, RAMPS } from './ramps.ts';
 import { displayRange, openRaster, renderTile, valuesAt } from './raster.ts';
 import { colorExpression, colorOf, symbologyOf } from './symbology.ts';
@@ -44,8 +48,8 @@ addProtocol('cog', async (params, abort) => {
   if (layer?.kind !== 'raster') throw new Error('Layer was removed');
   const raster = await openRaster(layer.source);
   const range = await rangeOf(layer);
-  const data = await renderTile(raster, layer.style, range, Number(z), Number(x), Number(y), abort.signal);
-  return { data };
+  const tile = [Number(z), Number(x), Number(y)] as const;
+  return { data: await clipTile(imageLimit(), ...tile, () => renderTile(raster, layer.style, range, ...tile, abort.signal)) };
 });
 
 // ows://<layer id>/<z>/<x>/<y>, for maps from a WMS or WMTS.
@@ -53,7 +57,9 @@ addProtocol('ows', async (params, abort) => {
   const [id, z, x, y] = params.url.slice('ows://'.length).split('/');
   const layer = allLayers().find((l) => l.id === id);
   if (layer?.kind !== 'tiles') throw new Error('Layer was removed');
-  return { data: await serviceTile(layer.source, Number(z), Number(x), Number(y), abort.signal) };
+  const tile = [Number(z), Number(x), Number(y)] as const;
+  const limit = layer.background ? null : imageLimit();
+  return { data: await clipTile(limit, ...tile, () => serviceTile(layer.source, ...tile, abort.signal)) };
 });
 
 const ranges = new WeakMap<object, Promise<[number, number]>>();
@@ -74,6 +80,9 @@ const usesDeck = (l: VectorLayer) =>
   isPointLayer(l.geometryTypes) &&
   (l.style.renderer !== 'standard' || l.data.features.length > DECK_POINT_THRESHOLD);
 
+/** Colors come from all objects of a layer, also when only those in the perimeter are drawn. */
+const symbologyFor = (l: VectorLayer) => symbologyOf((findLayer(l.id) as VectorLayer | undefined) ?? l);
+
 function subLayers(layer: Layer): LayerSpecification[] {
   const source = PREFIX + layer.id;
   const visibility = layer.visible ? ('visible' as const) : ('none' as const);
@@ -85,7 +94,7 @@ function subLayers(layer: Layer): LayerSpecification[] {
     }];
   }
   if (usesDeck(layer)) return [];
-  const color = colorExpression(symbologyOf(layer));
+  const color = colorExpression(symbologyFor(layer));
   const has = (t: string) => layer.geometryTypes.some((g) => g.endsWith(t) || g === 'GeometryCollection');
   const out: LayerSpecification[] = [];
   if (has('Polygon')) {
@@ -120,9 +129,15 @@ function subLayers(layer: Layer): LayerSpecification[] {
 function sync(): void {
   const m = map;
   if (!m || !ready) return;
-  const { layers } = useLayers.getState();
+  const layers = useLayers.getState().layers.map(layerInPerimeter);
   const wanted = new Map(layers.map((l) => [PREFIX + l.id, l]));
   const specs = layers.toReversed().flatMap(subLayers);
+  const backdrop = syncMask(m);
+  if (backdrop) {
+    // Above the background map, below the data.
+    const base = layers.findLast((l) => l.kind === 'tiles' && l.background);
+    specs.splice(base ? subLayers(base).length : 0, 0, backdrop);
+  }
   const specIds = new Set(specs.map((s) => s.id));
   for (const id of m.getLayersOrder()) if (id.startsWith(PREFIX) && !specIds.has(id)) m.removeLayer(id);
 
@@ -172,6 +187,22 @@ function sync(): void {
   void syncDeck(layers);
 }
 
+const MASK = 'perimeter-mask';
+let masked: object | null = null;
+/** The shade over everything outside the perimeter. */
+function syncMask(m: MapLibreMap): LayerSpecification | null {
+  const { area, only, around } = usePerimeter.getState();
+  if (!area || !only || around === 'show') {
+    if (m.getLayer(MASK)) m.removeLayer(MASK);
+    return null;
+  }
+  const source = m.getSource<GeoJSONSource>(MASK);
+  if (!source) m.addSource(MASK, { type: 'geojson', data: outsideOf(area) });
+  else if (masked !== area) void source.setData(outsideOf(area));
+  masked = area;
+  return { id: MASK, type: 'fill', source: MASK, paint: { 'fill-color': '#12212a', 'fill-opacity': around === 'hide' ? 1 : 0.62, 'fill-antialias': false } };
+}
+
 /** deck.gl draws heatmaps, hexagons and very large point layers. It loads on first use. */
 async function syncDeck(layers: Layer[]): Promise<void> {
   const mine = layers.filter((l): l is VectorLayer => l.kind === 'vector' && usesDeck(l));
@@ -182,7 +213,7 @@ async function syncDeck(layers: Layer[]): Promise<void> {
     const created = new MapLibreOverlay({ interleaved: false, layers: [] });
     map.addControl(created);
     overlay = created;
-    return syncDeck(useLayers.getState().layers);
+    return syncDeck(useLayers.getState().layers.map(layerInPerimeter));
   }
   const [{ ScatterplotLayer }, { HeatmapLayer, HexagonLayer }] = await Promise.all([
     import('@deck.gl/layers'), import('@deck.gl/aggregation-layers'),
@@ -216,7 +247,7 @@ async function syncDeck(layers: Layer[]): Promise<void> {
         updateTriggers: { getColorWeight: field },
       });
     }
-    const s = symbologyOf(l);
+    const s = symbologyFor(l);
     return new ScatterplotLayer<Row>({
       ...common, id: `${id}:points`, radiusUnits: 'pixels', getRadius: l.style.radius * 0.6,
       getFillColor: (d) => hexToRgb(colorOf(s, d.value)),
@@ -230,14 +261,20 @@ async function syncDeck(layers: Layer[]): Promise<void> {
 
 const EDITABLE = { feature: { draggable: true, coordinates: { midpoints: true, draggable: true, deletable: true } } };
 
+const FLAGS = { polygon: EDITABLE, linestring: EDITABLE, rectangle: EDITABLE, point: { feature: { draggable: true } } };
+const PERIMETER_MODES: PerimeterMode[] = ['perimeter', 'perimeter-box'];
+
 function startDrawing(m: MapLibreMap): void {
   const line = { lineStringColor: DRAW, lineStringWidth: 2.5 } as const;
   const area = { fillColor: DRAW, fillOpacity: 0.15, outlineColor: DRAW, outlineWidth: 2.5 } as const;
+  // Without a fill, the colors of the data inside stay true.
+  const outline = { fillOpacity: 0, outlineWidth: 3 } as const;
   draw = new TerraDraw({
     adapter: new TerraDrawMapLibreGLAdapter({ map: m }),
     modes: [
       new TerraDrawSelectMode({
-        flags: { polygon: EDITABLE, linestring: EDITABLE, rectangle: EDITABLE, point: { feature: { draggable: true } } },
+        // The perimeter is locked until someone edits it, so that clicks inside reach the data.
+        flags: FLAGS,
         styles: {
           selectedPolygonColor: DRAW, selectedPolygonOutlineColor: '#f4f8f8', selectedPolygonFillOpacity: 0.22,
           selectedLineStringColor: '#f4f8f8', selectedPointColor: DRAW, selectionPointColor: '#f4f8f8', midPointColor: DRAW,
@@ -247,9 +284,12 @@ function startDrawing(m: MapLibreMap): void {
       new TerraDrawLineStringMode({ styles: { ...line, closingPointColor: '#f4f8f8' } }),
       new TerraDrawPolygonMode({ styles: { ...area, closingPointColor: '#f4f8f8' } }),
       new TerraDrawRectangleMode({ styles: area }),
+      new TerraDrawPolygonMode({ modeName: PERIMETER_MODES[0]!, styles: { ...area, ...outline, closingPointColor: '#f4f8f8' } }),
+      new TerraDrawRectangleMode({ modeName: PERIMETER_MODES[1]!, styles: { ...area, ...outline } }),
     ],
   });
   draw.start();
+  usePerimeter.setState({ editing: false });
   const publish = () => {
     const drawn = draw!.getSnapshot().filter(
       (f) => !f.properties['midPoint'] && !f.properties['selectionPoint'] && !f.properties['currentlyDrawing'] &&
@@ -272,6 +312,30 @@ function startDrawing(m: MapLibreMap): void {
 export function setDrawMode(mode: DrawMode, measuring = false): void {
   draw?.setMode(mode);
   useMap.setState(mode === 'select' ? { drawMode: mode } : { drawMode: mode, measuring });
+}
+/** Removes the perimeter and leaves other drawings alone. */
+export function clearPerimeter(): void {
+  const ids = useMap.getState().drawn.filter(isPerimeter).map((f) => f.id!);
+  editPerimeter(false);
+  draw?.removeFeatures(ids);
+  useMap.setState((s) => ({ drawn: s.drawn.filter((f) => !isPerimeter(f)) }));
+}
+/** Unlocks the perimeter and shows its corners, or locks it again. */
+export function editPerimeter(on: boolean): void {
+  if (!draw) return;
+  setDrawMode('select');
+  draw.updateModeOptions<typeof TerraDrawSelectMode>('select', { flags: Object.fromEntries(PERIMETER_MODES.map((k) => [k, on ? EDITABLE : {}])) });
+  usePerimeter.setState({ editing: on });
+  const id = useMap.getState().drawn.findLast(isPerimeter)?.id;
+  if (on && id !== undefined) draw.selectFeature(id);
+}
+/** Turns polygons that are already drawn into the perimeter. */
+export function drawingsToPerimeter(): void {
+  const shapes = useMap.getState().drawn.filter((f) => f.geometry.type === 'Polygon' && !isPerimeter(f));
+  if (!draw || !shapes.length) return;
+  setDrawMode('select');
+  draw.removeFeatures(shapes.map((f) => f.id!));
+  draw.addFeatures(shapes.map((f) => ({ type: 'Feature', geometry: f.geometry, properties: { mode: PERIMETER_MODES[0] } })) as unknown as Parameters<TerraDraw['addFeatures']>[0]);
 }
 export function clearDrawings(): void {
   draw?.clear();
@@ -327,7 +391,11 @@ function startInspector(m: MapLibreMap): void {
     const layer = allLayers().find((l) => PREFIX + l.id === feature.source);
     return layer ? { layer, properties: Object.entries(feature.properties ?? {}) } : null;
   };
-  const covers = ({ bbox: b }: Layer, lng: number, lat: number) => !b || (lng >= b[0] && lng <= b[2] && lat >= b[1] && lat <= b[3]);
+  const limited = (lng: number, lat: number) => {
+    const area = imageLimit();
+    return !!area && !booleanPointInPolygon([lng, lat], area);
+  };
+  const covers = ({ bbox: b }: Layer, lng: number, lat: number) => !limited(lng, lat) && (!b || (lng >= b[0] && lng <= b[2] && lat >= b[1] && lat <= b[3]));
   let asking: AbortController | undefined;
   let frame = 0;
   m.on('mousemove', (e) => {
@@ -467,6 +535,9 @@ export function createMap(container: HTMLElement): () => void {
   });
 
   const stopLayers = useLayers.subscribe((s, p) => s.layers !== p.layers && sync());
+  const stopPerimeter = usePerimeter.subscribe((s, p) => {
+    if (s.area !== p.area || s.settled !== p.settled || s.only !== p.only || s.around !== p.around || s.selections !== p.selections) sync();
+  });
   const stopMap = useMap.subscribe((s, p) => {
     if (s.basemap === p.basemap) return;
     ready = false;
@@ -478,6 +549,7 @@ export function createMap(container: HTMLElement): () => void {
   resize.observe(container);
   return () => {
     stopLayers();
+    stopPerimeter();
     stopMap();
     resize.disconnect();
     if (draw?.enabled) draw.stop();

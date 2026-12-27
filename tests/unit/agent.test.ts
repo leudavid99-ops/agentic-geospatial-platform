@@ -19,6 +19,9 @@ test.each([
   ['Gebäude, Straßen und Wald in Bad Ragaz', ['load_osm(kind=buildings area=Bad Ragaz)', 'load_osm(kind=roads area=Bad Ragaz)', 'load_osm(kind=forests area=Bad Ragaz)']],
   ['Lade alle Gebäude im Kartenausschnitt', ['load_osm(kind=buildings area=view)']],
   ['Lade Schulen im gezeichneten Polygon', ['load_osm(kind=schools area=drawn)']],
+  ['Lade alle Gebäude im Perimeter', ['load_osm(kind=buildings area=perimeter)']],
+  ['Load all buildings in the perimeter', ['load_osm(kind=buildings area=perimeter)']],
+  ['Lade Straßen innerhalb des Perimeters', ['load_osm(kind=roads area=perimeter)']],
   ['Lade Schulen und Parks in Zürich', ['load_osm(kind=schools area=Zürich)', 'load_osm(kind=parks area=Zürich)']],
   ['Zeige die Grenze von Bern', ['load_boundary(place=Bern)']],
   ['Lade Flüsse und Gebäude hier, puffere die Flüsse um 100 m und verschneide die Gebäude mit dem Puffer', [

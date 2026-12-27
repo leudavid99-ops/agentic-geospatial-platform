@@ -6,6 +6,7 @@ import { addVector, useLayers } from '../store/layers.ts';
 import { derivedFrom, selectedFrom } from './provenance.ts';
 import type { VectorLayer } from '../types.ts';
 import { Pace } from './pace.ts';
+import { areaOf, lengthOf, perimeterOf } from './planar.ts';
 
 export type Area = Feature<Polygon | MultiPolygon>;
 type FC = FeatureCollection<Geometry | null>;
@@ -36,7 +37,7 @@ export const solid = (data: FC) => data.features.filter((f): f is Feature => f.g
 export const areas = (data: FC): Area[] =>
   solid(data).filter((f): f is Area => f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon');
 const boxOf = (f: Feature) => turf.bbox(f) as Box;
-const parts = (f: Feature) => turf.flatten(f as Feature<Polygon>).features as Feature[];
+export const parts = (f: Feature) => turf.flatten(f as Feature<Polygon>).features as Feature[];
 
 export function unionAll(polygons: Area[]): Area | null {
   if (polygons.length < 2) return polygons[0] ?? null;
@@ -119,7 +120,7 @@ export function cut(part: Feature, test: AreaTest, inside: boolean): Feature[] {
 }
 
 /** Merges polygons in small groups, neighbours first, which is much faster than all at once. */
-function* mergeSteps(polygons: Area[]): Generator<number, Area | null> {
+export function* mergeSteps(polygons: Area[]): Generator<number, Area | null> {
   let level = polygons.toSorted((a, b) => boxOf(a)[0] - boxOf(b)[0]);
   while (level.length > 1) {
     const next: Area[] = [];
@@ -327,11 +328,8 @@ export const formatArea = area;
 
 /** Text for the measure readout. */
 export function measure(g: Geometry): string {
-  if (g.type === 'LineString') return km(turf.length(turf.feature(g), { units: 'meters' }));
-  if (g.type === 'Polygon') {
-    const perimeter = turf.length(turf.polygonToLine(turf.feature(g)) as Feature<LineString>, { units: 'meters' });
-    return `${area(turf.area(g))}, ${t('perimeter')} ${km(perimeter)}`;
-  }
+  if (g.type === 'LineString') return km(lengthOf(g));
+  if (g.type === 'Polygon') return `${area(areaOf(g))}, ${t('perimeter')} ${km(perimeterOf(g))}`;
   if (g.type === 'Point') return `${g.coordinates[1]!.toFixed(5)}, ${g.coordinates[0]!.toFixed(5)}`;
   return '';
 }

@@ -44,6 +44,12 @@ GeoAI Workbench is a static web app. Everything in the core path runs in the bro
 3. The background is a `tiles` layer with `background: true`. The layer store keeps one of them at the bottom.
 4. `geoservices/wfs.ts` pages through a WFS, as GeoJSON where offered and GML otherwise. It converts coordinates by their size, because services mix up axis order and projection. The result is a normal vector layer.
 
+## How the perimeter works
+
+The perimeter is every shape drawn in one of the two perimeter modes. `store/perimeter.ts` turns it into an area and works out a selection for each visible vector layer, one object at a time. The layer store never changes: `layerInPerimeter` gives the map a copy with the selected objects, and `clipTile` cuts image tiles. Because of that, removing the perimeter restores everything, and Python, SQL and exports see full layers until someone keeps the selection as new layers.
+
+`geo/perimeter.ts` holds the selection and the evaluation, without any state. `geo/planar.ts` measures in LV95 inside Switzerland and on the ellipsoid elsewhere, because Turf's sphere is off by about 0.3 %.
+
 ## Principles
 
 1. **One layer store.** The chat, Python, SQL, STAC, file import and Turf all write to the same layer store. The map is a projection of that store, and nothing else calls MapLibre to add data.

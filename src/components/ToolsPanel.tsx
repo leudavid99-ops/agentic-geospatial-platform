@@ -5,13 +5,24 @@ import { useLayers } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
 import { errorText, notify } from '../store/workspace.ts';
 import type { VectorLayer } from '../types.ts';
+import { PerimeterTool } from './PerimeterTool.tsx';
 
 const OTHER_LABEL: Partial<Record<ToolId, string>> = {
   intersect: 'Intersect with', clip: 'Clip to', difference: 'Take away', near: 'Near to', count: 'Points to count',
 };
 
-/** The analysis tools as a form, for when a chat request is not what you want. */
 export function ToolsPanel() {
+  return (
+    <>
+      <PerimeterTool />
+      <h3 className="px-3 pt-3 font-semibold">{t('Analyze layers')}</h3>
+      <LayerTools />
+    </>
+  );
+}
+
+/** The analysis tools as a form, for when a chat request is not what you want. */
+function LayerTools() {
   const vectors = useLayers((s) => s.layers).filter((l): l is VectorLayer => l.kind === 'vector');
   const drawn = useMap((s) => s.drawn);
   const [tool, setTool] = useState<ToolId>('buffer');
@@ -22,7 +33,7 @@ export function ToolsPanel() {
   const [field, setField] = useState('');
   const [progress, setProgress] = useState<number | null>(null);
   const abort = useRef<AbortController>(null);
-  if (!vectors.length) return <p className="p-4 text-soft">{t('The tools work on vector layers. Load some data first.')}</p>;
+  if (!vectors.length) return <p className="p-3 text-soft">{t('The tools work on vector layers. Load some data first.')}</p>;
   const input = vectors.find((l) => l.id === inputId) ?? vectors[0]!;
   const { needs, label } = TOOLS.find((x) => x.id === tool)!;
   const hasOther = needs?.startsWith('other');

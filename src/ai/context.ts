@@ -2,6 +2,7 @@ import { lastError } from '../store/console.ts';
 import { badgeOf } from '../geo/provenance.ts';
 import { allLayers } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
+import { currentPerimeter } from '../store/perimeter.ts';
 import { useWorkspace } from '../store/workspace.ts';
 import { getLanguage } from '../i18n.ts';
 import type { ChatMessage } from './client.ts';
@@ -62,6 +63,7 @@ export function workspaceContext(): string {
   return [
     `Map view [west, south, east, north]: [${bbox.map((v) => v.toFixed(5)).join(', ')}]`,
     `Drawn shapes: ${drawn.length ? drawn.map((f) => f.geometry.type).join(', ') : 'none'}`,
+    `Perimeter: ${currentPerimeter() ? 'set, use the area "perimeter"' : 'none'}`,
     `Layers:\n${layers.join('\n') || 'none'}`,
     `Active editor tab: ${language}\n\`\`\`${language}\n${clip(code[language], 8000)}\n\`\`\``,
     ...(error ? [`Most recent error in the console:\n${clip(error.text, 2000)}`] : []),

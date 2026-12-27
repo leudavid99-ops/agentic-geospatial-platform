@@ -19,6 +19,9 @@ const AND_VERB = new RegExp(`\\s+(?:und|and)\\s+(?=(?:${LOAD}|${WORK})\\s)`, 'i'
 
 const AREA_HERE = /\b(hier|here|(im|in the|aktuellen?|current) (karten)?(ausschnitt|ansicht|(map )?view)|kartenausschnitt|this (view|area))\b/;
 const AREA_DRAWN = /\b(gezeichnete[nrms]?|zeichnung|drawn|my (polygon|box|shape)|mein(em|er|e)? (polygon|rechteck|box|flache))\b/;
+const AREA_PERIMETER = /\b(projekt|project )?perimeters?\b/;
+/** Areas that are not names of places. */
+const UNNAMED = new Set(['view', 'drawn', 'perimeter']);
 const PLACE = /(?:^|\s)(?:in|im|innerhalb|aus|fur|für|fuer|von|vom|um|bei|beim|nach|zu|zur|zum|auf|near|around|of|for|from|to|at|over|within|uber|über)\s+(?:(?:der|die|das|des|dem|den|von|the|stadt|gemeinde|kanton|city of|town of|region|rund um)\s+)*([^,;.]+?)\s*(?:\b(?:laden|anzeigen|zeigen|holen|bitte|please|hinzufugen|hinzufügen|an|ein|auf (?:der|die) karte|on the map)\b.*)?[.!?]*$/i;
 
 /** These canton names are also cities. "Zürich" alone means the city, "Kanton Zürich" the canton. */
@@ -54,6 +57,7 @@ const cantonOr = (named: string) => ((known) => (known?.startsWith('Kanton ') ? 
 function locate(clause: string): { place: string | null; rest: string } {
   const text = clause.replace(HERE_WORDS, ' ').replace(/\s+/g, ' ').trim();
   const key = fold(clause);
+  if (AREA_PERIMETER.test(key)) return { place: 'perimeter', rest: text.replace(/\s+(?:im|in|in the|innerhalb|within|inside|für|for)\s+(?:\S+\s+){0,2}?\S*perimeter.*$/i, '') };
   if (AREA_DRAWN.test(key)) return { place: 'drawn', rest: text.replace(/\s+(?:im|in|in the|innerhalb)\s.*$/i, '') };
   const canton = cantonPhrase(text);
   if (canton) {
@@ -108,7 +112,7 @@ const strip = (text: string) => text
 /** Turns "sie", "it", "the result" into "", which means the newest layer. */
 const ref = (text: string | undefined) => {
   const s = strip(text ?? '');
-  return /^(sie|es|ihn|das|diese|dies|ergebnis|resultat|it|them|that|result|these|this|layer|ebene|letzte.*|last.*)?$/i.test(s) ? '' : AREA_DRAWN.test(fold(s)) ? 'drawn' : s;
+  return /^(sie|es|ihn|das|diese|dies|ergebnis|resultat|it|them|that|result|these|this|layer|ebene|letzte.*|last.*)?$/i.test(s) ? '' : AREA_PERIMETER.test(fold(s)) ? 'perimeter' : AREA_DRAWN.test(fold(s)) ? 'drawn' : s;
 };
 /** The two layers of "A mit B" or "A with B". */
 function pair(rest: string, words: string): [string, string] | null {
@@ -258,7 +262,7 @@ function clause(raw: string, previous: Call[]): Call[] | null {
   // "Gemeindegrenzen vom Kanton Bern" are many boundaries, "Gemeindegrenze von Köniz" is one.
   const borders = /\b(gemeinde|bezirks|kreis|quartier|kantons|landes)grenzen\b/.test(key);
   if (!borders && /\b(grenzen?|umriss|(gemeinde|stadt|kantons|landes)grenzen?|boundar(y|ies)|outline|border)\b/.test(key)) {
-    return place && place !== 'view' && place !== 'drawn' ? [{ name: 'load_boundary', args: { place } }] : null;
+    return place && !UNNAMED.has(place) ? [{ name: 'load_boundary', args: { place } }] : null;
   }
 
   const load = loadCalls(text, previous, true);
@@ -311,7 +315,7 @@ function serviceArgs(text: string, key: string): Call {
   // "Orthofoto von Zürich" means the city, "vom Kanton Zürich" the canton.
   const { place, rest } = locate(text);
   const area = place && !place.startsWith('Kanton ') && place !== 'Schweiz' && !/swisstopo|hintergrund|background/i.test(place) ? place : null;
-  const named = area && area !== 'view' && area !== 'drawn';
+  const named = area && !UNNAMED.has(area);
   return { name: 'add_geoservice', args: {
     query: subject(rest) || (picture ? 'Hintergrundkarte' : ''), ...(owner ? { canton: ownerName(owner) } : {}), as, ...(area ? { area } : {}),
     // "Inventar von Denkmälern" names no place, which only shows when the place search finds none.

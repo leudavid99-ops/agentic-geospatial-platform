@@ -96,7 +96,7 @@ describe('tools', () => {
     expect(out.features.map((f) => f.properties)).toEqual([{ a: 1, b: 2 }]);
   });
   it('measures on the globe', () => {
-    expect(measure({ type: 'LineString', coordinates: [[0, 0], [1, 0]] })).toBe('111.2 km');
+    expect(measure({ type: 'LineString', coordinates: [[0, 0], [1, 0]] })).toBe('111.32 km');
   });
 });
 
