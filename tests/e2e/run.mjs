@@ -235,6 +235,33 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
   async layers({ page }) {
     await page.getByRole('button', { name: 'Add sample layers' }).click();
     await has(page, 'Cities');
+    // The side panel can be made wider, and stays so.
+    const panel = page.getByRole('complementary', { name: 'Layers' });
+    const edge = page.getByRole('separator', { name: 'Resize side panel' });
+    const width = async () => Math.round((await panel.boundingBox()).width);
+    const drag = async (by) => {
+      const b = await edge.boundingBox();
+      await page.mouse.move(b.x + 2, 400);
+      await page.mouse.down();
+      await page.mouse.move(b.x + 2 + by, 400, { steps: 8 });
+      await page.mouse.up();
+    };
+    assert.equal(await width(), 288);
+    await drag(-200);
+    assert.equal(await width(), 488);
+    await shoot(page, 'wide-panel');
+    await drag(-2000);
+    assert.equal(await width(), 860, 'chat and map keep their room');
+    await page.reload();
+    await page.locator('.maplibregl-canvas').first().waitFor();
+    await page.waitForTimeout(1500);
+    assert.equal(await width(), 860, 'the width is remembered');
+    await edge.press('ArrowRight');
+    assert.equal(await width(), 836);
+    await edge.dblclick();
+    assert.equal(await width(), 288);
+    await page.getByRole('button', { name: 'Add sample layers' }).click();
+    await has(page, 'Cities');
     await page.getByLabel('Draw points as').selectOption('heatmap');
     await page.waitForTimeout(4000);
     await shoot(page, 'heatmap');

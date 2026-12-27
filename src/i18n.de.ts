@@ -305,6 +305,8 @@ export const DE: Record<string, string> = {
   'Not running. You only need it for heavy models such as SAM.': 'Läuft nicht. Du brauchst es nur für große Modelle wie SAM.',
   'Two shapes could not be combined because their outlines are damaged.': 'Zwei Flächen ließen sich nicht verbinden, weil ihre Umrisse beschädigt sind.',
   // Geoservices
+  'Resize side panel': 'Breite des rechten Fensters ändern',
+  'Drag to resize, double-click to reset': 'Ziehen ändert die Breite, Doppelklick setzt sie zurück',
   'Official, unchanged': 'Amtlich, unverändert',
   'Official, unchanged, selection': 'Amtlich, unverändert, Auswahl',
   'Open data': 'Offene Daten',
