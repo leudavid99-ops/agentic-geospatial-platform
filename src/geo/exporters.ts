@@ -2,7 +2,6 @@ import shim from '../engine/python/notebook_shim.py?raw';
 import { vectorLayers } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
 import { useWorkspace } from '../store/workspace.ts';
-import type { VectorLayer } from '../types.ts';
 import { tableName } from './features.ts';
 import { getMap } from './mapController.ts';
 
@@ -15,10 +14,6 @@ export function download(name: string, blob: Blob): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 const fileBase = () => tableName(useWorkspace.getState().projectName);
-
-export function exportGeoJson(layer: VectorLayer): void {
-  download(`${layer.table}.geojson`, new Blob([JSON.stringify(layer.data)], { type: 'application/geo+json' }));
-}
 
 /** Saves what the map shows, with every canvas and the attribution. */
 export async function exportMapImage(): Promise<void> {

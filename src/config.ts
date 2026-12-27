@@ -21,6 +21,10 @@ export const DUCKDB_EXTENSIONS_URL: string | null = env.VITE_DUCKDB_EXTENSIONS_U
 
 export const DEFAULT_BACKEND_URL: string = env.VITE_BACKEND_URL ?? 'http://localhost:8000';
 
+/** GDAL compiled for the browser, which writes the GIS formats. The .wasm is 28 MB, so it is not part of the build either. */
+export const GDAL_VERSION = '2.8.1';
+export const GDAL_URL: string = absolute(env.VITE_GDAL_URL ?? `https://cdn.jsdelivr.net/npm/gdal3.js@${GDAL_VERSION}/dist/package/`);
+
 /** The weekly list of Swiss geoservices by David Oesch, https://github.com/davidoesch/geoservice_harvester_poc */
 export const GEOSERVICES_URL: string = env.VITE_GEOSERVICES_URL
   ? absolute(env.VITE_GEOSERVICES_URL)

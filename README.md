@@ -148,7 +148,25 @@ CALL geoai_map.zoom_to('Big cities');
 
 A result with a geometry column becomes a map layer. The `-- @layer` comment names and styles it. `geoai_map.get_drawn_geometry()`, `geoai_map.drawn_features` and `geoai_map.load_layer('name')` work too.
 
-You can import `.geojson`, `.csv`, `.parquet`, `.tif` and zipped shapefiles by dropping them on the page. **Export** saves a layer as GeoJSON, the map as an image, or your scripts as a Jupyter notebook.
+You can import `.geojson`, `.csv`, `.parquet`, `.tif` and zipped shapefiles by dropping them on the page. **Export** saves a layer in one of the formats below, the map as an image, or your scripts as a Jupyter notebook.
+
+### Export formats
+
+Choose **Export**, then **Export a layer**, or write "Exportiere die Gebäude als GeoPackage" in the chat. Layers in Switzerland are saved in LV95 (EPSG:2056) unless you choose WGS 84.
+
+| Format | Good for | What it cannot hold |
+| --- | --- | --- |
+| GeoPackage | QGIS, ArcGIS and most other programs | Points, lines and areas in one layer. They become separate layers. |
+| File Geodatabase | ArcGIS, as a zipped `.gdb` folder | As GeoPackage. Yes and no become 1 and 0, dates get a time, spaces in field names become `_`. |
+| GeoParquet | Python, DuckDB, data platforms | |
+| FlatGeobuf | Reading over the web | Two field names that differ only in upper and lower case |
+| GeoJSON | Web maps | Always longitude and latitude |
+| Shapefile | Older programs | Field names over 10 characters, texts over 254 bytes, empty texts. The original names are in `field_names.csv`. |
+| CSV | Excel | Field types and the coordinate system. Points get coordinate columns, other shapes well-known text. |
+
+After each export, the app lists what changed in this file. KML and DXF are left out because they lose attributes or their types. The app opens GeoPackage, File Geodatabase, FlatGeobuf and Shapefile files again and counts the objects before it hands them over. The files were also compared with their layers in GDAL 3.12 and GeoPandas, but not in ArcGIS itself.
+
+GeoPackage, File Geodatabase, FlatGeobuf and Shapefile are written by [GDAL](https://gdal.org) in the browser ([gdal3.js](https://github.com/bugra9/gdal3.js), LGPL), about 40 MB on first use. No data leaves the browser.
 
 ## Optional GeoAI backend
 
@@ -215,11 +233,11 @@ npx wrangler pages deploy dist
 
 ### Without a CDN
 
-Pyodide and DuckDB load from jsDelivr and extensions.duckdb.org. To serve them yourself:
+Pyodide, DuckDB and GDAL load from jsDelivr and extensions.duckdb.org. To serve them yourself:
 
 ```bash
-npm run vendor                 # about 180 MB into public/vendor
-cp .env.example .env           # then uncomment the three /vendor/ lines
+npm run vendor                 # about 220 MB into public/vendor
+cp .env.example .env           # then uncomment the four /vendor/ lines
 npm run build
 ```
 

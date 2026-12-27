@@ -17,6 +17,9 @@ import { COMPOSITES, compose, compositeName, DATASETS, aboutImage, searchItems, 
 import { useConsole } from '../store/console.ts';
 import { addVector, allLayers, findLayer, patchLayer, patchRasterStyle, patchVectorStyle, removeLayer } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
+import { download } from '../geo/exporters.ts';
+import { FORMATS, formatById } from '../geo/export/formats.ts';
+import { inSwitzerland } from '../geo/export/table.ts';
 import type { ConsoleEntry, Language, Layer, Metadata, RampName, VectorLayer, VectorRenderer } from '../types.ts';
 import { loadOsm } from './osm.ts';
 import { fold, kindById, kindsIn, OSM_KINDS } from './osmKinds.ts';
@@ -553,6 +556,29 @@ export const ACTIONS: Action[] = [
       if (targets.length === 1) c.update({ label: t('Remove {layer}', { layer: targets[0]!.name }) });
       targets.forEach((l) => removeLayer(l.id));
       return { text: t('Done'), data: { removed: targets.map((l) => l.name) } };
+    },
+  },
+  {
+    name: 'export_layer', description: 'Saves a vector layer as a file on the computer of the user.',
+    properties: {
+      layer: LAYER, format: { type: 'string', enum: FORMATS.map((f) => f.id), description: 'gpkg unless the user asks for another one' },
+      crs: { type: 'string', enum: ['EPSG:2056', 'EPSG:4326'], description: 'Only if the user asks. Layers in Switzerland are saved in EPSG:2056 otherwise.' },
+    }, required: ['layer'],
+    label: (a) => t('Export {layer}', { layer: str(a.layer) || t('newest layer') }),
+    async run(a, c) {
+      const layer = vectorInput(a.layer);
+      const format = formatById(str(a.format) || 'gpkg');
+      if (!format) throw new Error(t('Unknown format. Possible are {formats}.', { formats: FORMATS.map((f) => f.label).join(', ') }));
+      const swiss = inSwitzerland(layer);
+      if (str(a.crs) === 'EPSG:2056' && !swiss) throw new Error(t('LV95 is only for data in Switzerland.'));
+      const crs = format.id === 'geojson' || !swiss || str(a.crs) === 'EPSG:4326' ? 4326 : 2056;
+      c.update({ label: t('Export {layer}', { layer: layer.name }), detail: `${format.label}, EPSG:${crs}`, fraction: null });
+      const { exportInBrowser } = await import('../geo/export/client.ts');
+      const { name, blob, notes } = await exportInBrowser(layer, format.id, crs, c.signal);
+      c.signal.throwIfAborted();
+      download(name, blob);
+      const lv95 = format.id === 'geojson' && str(a.crs) === 'EPSG:2056' ? [t('GeoJSON is always in longitude and latitude.')] : [];
+      return { text: sentences(t('Saved as {name}', { name }), objects(layer.data.features.length), ...lv95, ...notes), data: { file: name, crs: `EPSG:${crs}`, notes } };
     },
   },
   {

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Eye, EyeOff, FileText, Info, LocateFixed, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Download, Eye, EyeOff, FileText, Info, LocateFixed, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { isPointLayer } from '../geo/features.ts';
 import { rangeOf, zoomToLayer } from '../geo/mapController.ts';
@@ -216,6 +216,7 @@ function VectorOptions({ layer, coloring, setColoring }: { layer: VectorLayer; c
           <input type="range" min={0} max={1} step={0.05} value={style.fillOpacity} onChange={(e) => set({ fillOpacity: Number(e.target.value) })} />
         </label>
       )}
+      <button type="button" className="btn btn-line" onClick={() => useWorkspace.setState({ dialog: 'export', exporting: layer.id })}><Download size={16} strokeWidth={1.8} />{t('Export')}</button>
     </>
   );
 }
