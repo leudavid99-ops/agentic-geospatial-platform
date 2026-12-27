@@ -1,5 +1,8 @@
 import { X, type LucideIcon } from 'lucide-react';
+import { t } from '../i18n.ts';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+
+export const MOD = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl ';
 
 export function IconButton({ icon: Icon, label, onClick, active, disabled, className = '' }: {
   icon: LucideIcon; label: string; onClick: () => void; active?: boolean; disabled?: boolean; className?: string;
@@ -54,7 +57,7 @@ export function Menu({ label, icon: Icon, items, className = 'btn' }: {
         <span className="max-xl:sr-only">{label}</span>
       </button>
       {open && (
-        <div id={id} role="menu" className="absolute top-full left-0 z-50 mt-1 w-72 rounded border border-line bg-shelf p-1 shadow-[0_8px_24px_rgb(5_12_16/0.5)]">
+        <div id={id} role="menu" className="absolute top-full right-0 z-50 mt-1 w-72 rounded border border-line bg-shelf p-1 shadow-[0_8px_24px_rgb(5_12_16/0.5)]">
           {items.map((item) => (
             <button
               key={item.label} type="button" role="menuitem" disabled={item.disabled}
@@ -94,7 +97,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       <div className="p-5">
         <header className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">{title}</h2>
-          <IconButton icon={X} label="Close" onClick={onClose} />
+          <IconButton icon={X} label={t('Close')} onClick={onClose} />
         </header>
         {children}
       </div>

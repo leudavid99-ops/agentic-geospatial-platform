@@ -8,6 +8,7 @@ export const registerInsert = (fn: typeof insert) => void (insert = fn);
 /** Puts code at the cursor of the matching tab, on its own lines. */
 export function insertCode(language: Language, code: string): void {
   if (!insert || !useWorkspace.getState().code[language].trim()) return openCode(language, `${code}\n`);
+  useWorkspace.setState({ codeOpen: true });
   setLanguage(language);
   insert(language, code);
 }

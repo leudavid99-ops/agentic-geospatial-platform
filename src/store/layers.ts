@@ -43,7 +43,11 @@ function names(name: string, existing: Layer | undefined): { name: string; table
 function upsert(layer: Layer): void {
   set((s) => {
     const at = s.layers.findIndex((l) => l.id === layer.id);
-    if (at < 0) return { layers: [layer, ...s.layers], selectedId: layer.id };
+    if (at < 0) {
+      // An image goes above other images but beneath vector layers, which it would hide.
+      const image = layer.kind === 'raster' ? s.layers.findIndex((l) => l.kind === 'raster') : 0;
+      return { layers: s.layers.toSpliced(image < 0 ? s.layers.length : image, 0, layer), selectedId: layer.id };
+    }
     return { layers: s.layers.with(at, layer) };
   });
 }

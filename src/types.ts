@@ -32,7 +32,7 @@ interface LayerBase {
   opacity: number;
   bbox: BBox | null;
   /** Where the layer came from, shown in the inspector. */
-  origin: 'python' | 'sql' | 'file' | 'stac' | 'tool' | 'sample';
+  origin: 'python' | 'sql' | 'file' | 'stac' | 'tool' | 'sample' | 'osm';
 }
 
 export interface VectorLayer extends LayerBase {

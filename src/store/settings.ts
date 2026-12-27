@@ -8,6 +8,7 @@ export interface Settings {
   apiKey: string;
   model: string;
   backendUrl: string;
+  language: 'en' | 'de';
 }
 
 /**
@@ -22,6 +23,7 @@ export const useSettings = create<Settings>()(
       apiKey: '',
       model: '',
       backendUrl: DEFAULT_BACKEND_URL,
+      language: globalThis.navigator?.language?.toLowerCase().startsWith('de') ? 'de' : 'en',
     }),
     { name: 'geoai-settings' },
   ),

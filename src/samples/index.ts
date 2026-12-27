@@ -32,6 +32,17 @@ export async function addSampleLayer(name: 'Cities' | 'Countries'): Promise<void
   });
 }
 
+/** Opens a sample in the editor, with the layers it needs. */
+export async function openSample(sample: Sample): Promise<void> {
+  const { errorText, notify, openCode } = await import('../store/workspace.ts');
+  try {
+    for (const name of sample.layers ?? []) await addSampleLayer(name);
+    openCode(sample.language, sample.code);
+  } catch (e) {
+    notify(errorText(e), 'error');
+  }
+}
+
 /** Adds both sample layers and shows them. */
 export async function addSampleLayers(): Promise<void> {
   await addSampleLayer('Countries');

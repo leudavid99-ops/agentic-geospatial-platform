@@ -1,11 +1,11 @@
 /**
  * Browser tests against the real services. Build first: npm run build && npm run test:e2e
- * Pass names to run some of them: npm run test:e2e -- imports copilot
+ * Pass names to run some of them: npm run test:e2e -- imports chat
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { clear, layerNames, open, run, sample, serve, setCode, URL_ } from './harness.mjs';
+import { ask, clear, layerNames, open, openCode, openPanel, run, sample, serve, setCode, URL_ } from './harness.mjs';
 
 const fixture = (name) => new URL(`../fixtures/${name}`, import.meta.url).pathname;
 const has = async (page, name) => {
@@ -26,6 +26,8 @@ const shoot = (page, name) => process.env.SHOTS && page.screenshot({ path: `${pr
 
 const tests = {
   async samples({ page }) {
+    await openCode(page);
+    await page.locator('.monaco-editor').first().click();
     let r = await run(page, { shortcut: true });
     assert(r.ok && r.text.includes('The map shows'), r.text);
     await has(page, 'Map center');
@@ -96,13 +98,13 @@ await geoai_map.backend("detect", image="https://example.org/a.tif", bbox=[0, 0,
   },
 
   async stac({ page }) {
-    await page.getByRole('tab', { name: 'Imagery' }).click();
+    await openPanel(page, 'Imagery');
     await page.getByRole('button', { name: 'Search the map view' }).click();
     await page.getByTestId('scene').first().waitFor({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Insert Python code' }).first().click();
     await page.getByLabel('Show as').selectOption('ndvi');
     await page.getByRole('button', { name: 'Add to map' }).first().click();
-    await page.getByRole('tab', { name: 'Layers' }).click();
+    await openPanel(page, 'Layers');
     await page.getByTestId('layer').first().waitFor({ timeout: 40_000 });
     assert.match((await layerNames(page))[0], /^NDVI \d{4}-\d\d-\d\d/);
     await page.waitForTimeout(5000);
@@ -111,7 +113,7 @@ await geoai_map.backend("detect", image="https://example.org/a.tif", bbox=[0, 0,
     assert.match(await page.locator('.inspect').innerText(), /Band 1[\s\S]*\(a − b\)/);
     await shoot(page, 'stac');
     // Landsat needs signed URLs from the other catalog.
-    await page.getByRole('tab', { name: 'Imagery' }).click();
+    await openPanel(page, 'Imagery');
     await page.getByLabel('Dataset').selectOption('landsat-pc');
     await page.getByLabel(/Cloud cover/).fill('80');
     await page.getByRole('button', { name: 'Search the map view' }).click();
@@ -168,7 +170,7 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
 
     await page.getByRole('banner').getByRole('button', { name: 'Import data' }).click();
     await page.getByTestId('file-input').setInputFiles({ name: 'bad.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n') });
-    await page.getByRole('alert').getByText('No coordinates found').waitFor();
+    await page.getByRole('dialog').getByRole('alert').getByText('No coordinates found').waitFor();
   },
 
   async control({ page, context }) {
@@ -210,19 +212,20 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     assert(r.text.includes('two') && !r.text.includes('one\n'), r.text);
 
     // Scripts survive a reload.
-    await page.getByRole('tab', { name: 'Scripts' }).click();
+    await openPanel(page, 'Scripts');
     await page.getByLabel('Script name').fill('my script');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForTimeout(800);
     await page.reload();
-    await page.getByRole('tab', { name: 'Scripts' }).click();
+    await openPanel(page, 'Scripts');
     await page.getByText('my script', { exact: true }).first().waitFor();
+    await openCode(page);
     await page.getByText('print("two")').waitFor();
 
     const second = await context.newPage();
     await second.setViewportSize({ width: 390, height: 800 });
     await second.goto(URL_);
-    await second.locator('.monaco-editor').first().waitFor();
+    await second.getByLabel('Message').waitFor();
     const overflow = await second.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert(overflow <= 0, `narrow layout overflows by ${overflow}px`);
     await second.waitForTimeout(2500);
@@ -241,11 +244,13 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     await page.getByLabel('Draw points as').selectOption('standard');
     await page.getByLabel('Color by').selectOption('pop_max');
 
-    await page.getByLabel('Tool').selectOption('dissolve');
-    await page.locator('form', { hasText: 'Vector tools' }).locator('select').nth(1).selectOption({ label: 'Countries' });
+    await openPanel(page, 'Tools');
+    await page.getByRole('radio', { name: 'Dissolve' }).click();
+    await page.getByRole('combobox', { name: 'Layer' }).selectOption({ label: 'Countries' });
     await page.getByLabel('Merge features that share').selectOption('continent');
     await page.getByRole('button', { name: 'Dissolve', exact: true }).click();
     await page.getByText('Added Countries dissolve').waitFor({ timeout: 30_000 });
+    await openPanel(page, 'Layers');
     await page.getByText('8 features').waitFor();
     await page.getByLabel('Basemap').selectOption('positron');
     await page.waitForTimeout(4000);
@@ -270,10 +275,90 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     }
   },
 
-  async copilot({ page }) {
-    // A stand-in for any OpenAI-compatible server.
-    let seen = null;
-    const answer = 'This adds a point.\n\n```python\nimport geoai_map\ngeoai_map.add_geojson({"type": "Point", "coordinates": [8.5, 47.4]}, name="From copilot")\nprint("hello from copilot")\n```\nRun it.';
+  /** The built-in commands, on live OpenStreetMap data and without any AI. */
+  async chat({ page }) {
+    await page.getByRole('button', { name: 'Zoom in' }).click({ clickCount: 3, delay: 50 });
+    await page.waitForTimeout(1500);
+    const zoom = page.getByText(/^Zoom \d/);
+    const before = await zoom.innerText();
+
+    // The layer must be on the map before the answer is finished.
+    let partial = false;
+    const watch = page.waitForFunction(() => document.querySelector('[data-testid=answer][data-busy=true]') && document.querySelector('[data-testid=layer]'), null, { timeout: 60_000 }).then(() => (partial = true), () => {});
+    let r = await ask(page, 'Load rivers and buildings here, buffer the rivers by 100 m and intersect the buildings with the buffer');
+    await watch;
+    assert.deepEqual(r.steps, ['done', 'done', 'done', 'done'], r.text);
+    assert(partial, 'no layer appeared while the data was loading');
+    assert.equal(await zoom.innerText(), before, 'loading the map view must not move the map');
+    const counts = [...r.text.matchAll(/([\d,]+) objects/g)].map((m) => Number(m[1].replace(/,/g, '')));
+    assert(counts[0] > 1000 && counts.at(-1) > 10 && counts.at(-1) < counts[0], r.text);
+    await has(page, 'Buildings');
+    await has(page, 'Buildings ∩ Rivers, buffer 100 m');
+    await shoot(page, 'chat');
+
+    r = await ask(page, 'Färbe die Gebäude nach Höhe');
+    assert.deepEqual(r.steps, ['done'], r.text);
+    r = await ask(page, 'How many schools are there here?');
+    assert.match(r.text, /\d+ objects/);
+    await has(page, 'Schools');
+    await page.getByTestId('answer').last().getByRole('button', { name: 'Undo' }).click();
+    assert(!(await layerNames(page)).includes('Schools'), 'undo must remove the loaded layer');
+    assert((await layerNames(page)).includes('Buildings'), 'undo must keep earlier layers');
+
+    r = await ask(page, 'Subtract the volcanoes from the buildings');
+    assert.deepEqual(r.steps, ['error'], r.text);
+    assert(r.text.includes('There is no layer called'), r.text);
+    r = await ask(page, 'Bake a cake');
+    assert(r.text.includes('Connect AI'), r.text);
+
+    // Files work from the chat, too.
+    await page.locator('form').getByLabel('Add a file').last().setInputFiles(fixture('zones.geojson'));
+    await has(page, 'zones');
+  },
+
+  async places({ page }) {
+    // The place search is replaced, so the test does not depend on a shared public service.
+    const ring = [[8.53, 47.36], [8.55, 47.36], [8.55, 47.38], [8.53, 47.38], [8.53, 47.36]];
+    await page.route('https://nominatim.openstreetmap.org/**', (route) => route.fulfill({ json: [{
+      name: 'Testdorf', display_name: 'Testdorf, Schweiz', boundingbox: ['47.36', '47.38', '8.53', '8.55'], geojson: { type: 'Polygon', coordinates: [ring] },
+    }] }));
+    let r = await ask(page, 'Zeige die Grenze von Testdorf');
+    assert.match(r.text, /3\.3\d km²/);
+    await has(page, 'Boundary, Testdorf');
+    r = await ask(page, 'Lade Restaurants in Testdorf');
+    assert.deepEqual(r.steps, ['done'], r.text);
+    await has(page, 'Restaurants, Testdorf');
+    r = await ask(page, 'Show NDVI for Testdorf');
+    assert.deepEqual(r.steps, ['done'], r.text);
+    assert((await layerNames(page)).at(-1).startsWith('NDVI'), 'an image belongs beneath vector layers');
+    await page.waitForTimeout(4000);
+    await shoot(page, 'places');
+  },
+
+  async german({ browser }) {
+    const context = await browser.newContext({ locale: 'de-DE', viewport: { width: 1500, height: 900 }, deviceScaleFactor: 2 });
+    const page = await context.newPage();
+    await page.goto(URL_);
+    await page.getByRole('heading', { name: 'Was möchtest du auf der Karte sehen?' }).waitFor();
+    await page.locator('.maplibregl-canvas').first().waitFor();
+    await page.waitForTimeout(2500);
+    await shoot(page, 'german-start');
+    await page.getByRole('button', { name: 'Zeige den NDVI für den Kartenausschnitt' }).waitFor();
+    await page.getByRole('button', { name: 'Einstellungen' }).click();
+    await page.getByLabel('Sprache').selectOption('en');
+    await page.getByRole('heading', { name: 'Settings' }).waitFor();
+  },
+
+  async assistant({ page }) {
+    // A stand-in for any OpenAI-compatible server. It answers with tool calls, then with text.
+    const seen = [];
+    const call = (id, name, args) => ({ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    const replies = [
+      { tool_calls: [call('a', 'buffer', { layer: 'Cities', distance_m: 50000 })] },
+      { tool_calls: [call('b', 'run_python', { code: 'import geoai_map\ngeoai_map.add_geojson({"type": "Point", "coordinates": [8.5, 47.4]}, name="From the assistant")\nprint("hello from Python")' })] },
+      { content: 'Done. There is **one** new point.' },
+      { content: 'This adds a point.\n\n```python\nprint("from the editor")\n```\nRun it.' },
+    ];
     const server = createServer((req, res) => {
       const head = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
       if (req.method === 'OPTIONS') return res.writeHead(204, head).end();
@@ -281,35 +366,51 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
       let body = '';
       req.on('data', (c) => (body += c));
       req.on('end', () => {
-        seen = JSON.parse(body);
+        const { content = '', tool_calls: calls } = replies[seen.length];
+        seen.push(JSON.parse(body));
+        const send = (delta) => res.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
         res.writeHead(200, { ...head, 'Content-Type': 'text/event-stream' });
-        for (let i = 0; i < answer.length; i += 7) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer.slice(i, i + 7) } }] })}\n\n`);
+        for (const c of calls ?? []) {
+          const { arguments: args, ...rest } = c.function;
+          send({ tool_calls: [{ ...c, function: { ...rest, arguments: '' } }] });
+          for (let i = 0; i < args.length; i += 9) send({ tool_calls: [{ index: 0, function: { arguments: args.slice(i, i + 9) } }] });
+        }
+        for (let i = 0; i < content.length; i += 7) send({ content: content.slice(i, i + 7) });
         res.end('data: [DONE]\n\n');
       });
     }).listen(0);
     try {
       await page.getByRole('button', { name: 'Add sample layers' }).click();
-      await page.getByRole('button', { name: 'Copilot' }).click();
-      await page.getByRole('button', { name: 'Choose a model' }).click();
-      await page.getByLabel('Copilot provider').selectOption('custom');
+      await has(page, 'Cities');
+      await page.getByRole('button', { name: 'Connect AI' }).click();
+      await page.getByLabel('AI provider').selectOption('custom');
       await page.getByLabel('Server address').fill(`http://localhost:${server.address().port}/v1`);
-      await page.getByRole('button', { name: 'Connect' }).click();
-      await page.getByText('Connected. 1 model available.').waitFor();
+      await page.getByRole('button', { name: 'Connect', exact: true }).click();
+      await page.getByText('Connected. Models available: 1.').waitFor();
       await shoot(page, 'settings');
       await page.getByRole('button', { name: 'Close', exact: true }).click();
-      await page.getByLabel('Message').fill('Add a point');
+
+      await page.getByLabel('Message').fill('Buffer the cities and add a point');
       await page.keyboard.press('Enter');
-      await page.getByText('Run it.').waitFor();
-      const system = seen.messages[0].content;
-      assert(system.includes('SQL table cities') && system.includes('pop_max number') && system.includes('Map view'), 'context is incomplete');
-      await shoot(page, 'copilot');
-      const reply = page.getByTestId('answer');
-      await reply.getByRole('button', { name: 'Insert into editor' }).click();
-      const inserted = await page.locator('.monaco-editor .view-lines').first().innerText();
-      assert(inserted.replace(/\u00a0/g, ' ').includes('The map shows') || inserted.includes('get_bbox'), 'insert must keep existing code');
-      await reply.getByRole('button', { name: 'Run', exact: true }).click();
-      await page.getByTestId('done').waitFor({ timeout: 60_000 });
-      await has(page, 'From copilot');
+      // Code runs only after the user agrees.
+      const answer = page.getByTestId('answer');
+      await answer.getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 60_000 });
+      assert(!(await layerNames(page)).includes('From the assistant'));
+      await shoot(page, 'confirm');
+      await answer.getByRole('button', { name: 'Run', exact: true }).click();
+      await page.getByText('one new point').waitFor({ timeout: 60_000 });
+      await has(page, 'From the assistant');
+      await has(page, 'Cities, buffer 50 km');
+
+      const system = seen[0].messages[0].content;
+      assert(system.includes('pop_max') && system.includes('Map view'), 'context is incomplete');
+      assert(seen[0].tools.some((x) => x.function.name === 'load_osm'));
+      assert.equal(seen[1].messages.at(-1).role, 'tool');
+      assert(seen[2].messages.at(-1).content.includes('hello from Python'), seen[2].messages.at(-1).content);
+
+      await ask(page, 'Show me code');
+      await answer.last().getByRole('button', { name: 'Insert into editor' }).click();
+      await page.locator('.monaco-editor .view-lines').first().getByText('from the editor').waitFor({ timeout: 30_000 });
     } finally {
       server.close();
     }
@@ -321,7 +422,7 @@ async function runTest(name) {
   const began = Date.now();
   try {
     await session.page.goto(URL_);
-    await session.page.locator('.monaco-editor').first().waitFor({ timeout: 30_000 });
+    await session.page.getByLabel('Message').waitFor({ timeout: 30_000 });
     await session.page.locator('.maplibregl-canvas').first().waitFor();
     await session.page.waitForTimeout(2500);
     await tests[name](session);

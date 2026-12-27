@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { addRasterSource } from '../engine/bridge.ts';
 import { fitBounds } from '../geo/mapController.ts';
 import { COMPOSITES, compose, compositeName, DATASETS, pythonFor, searchItems, thumbnailOf, type CompositeId, type Dataset, type StacItem } from '../stac/stac.ts';
+import { t } from '../i18n.ts';
 import { useMap } from '../store/map.ts';
 import { errorText, notify } from '../store/workspace.ts';
 import { insertCode } from './editorHandle.ts';
@@ -24,7 +25,7 @@ export function StacPanel() {
     abort.current?.abort();
     const controller = (abort.current = new AbortController());
     const dataset = DATASETS.find((d) => d.id === datasetId)!;
-    if (start > end) return setState({ busy: false, error: 'The start date is after the end date.' });
+    if (start > end) return setState({ busy: false, error: t('The start date is after the end date.') });
     setState({ busy: true });
     try {
       const items = await searchItems(dataset, { bbox: useMap.getState().bbox, start, end, maxCloud: cloud }, controller.signal);
@@ -38,7 +39,7 @@ export function StacPanel() {
     setAdding(item.id);
     try {
       const { source, style } = compose(item, dataset, composite);
-      const label = compositeName(composite);
+      const label = t(compositeName(composite));
       const name = `${label} ${(item.properties.datetime ?? '').slice(0, 10)} ${item.id.split('_')[1] ?? ''}`.trim();
       await addRasterSource(source, { name, bands: style.bands, style }, 'stac');
     } catch (e) {
@@ -50,7 +51,7 @@ export function StacPanel() {
     try {
       const code = pythonFor(item, dataset, composite);
       insertCode('python', code);
-      notify('Added code to the Python tab');
+      notify(t('Added code to the Python tab'));
     } catch (e) {
       notify(errorText(e), 'error');
     }
@@ -66,31 +67,31 @@ export function StacPanel() {
         }}
       >
         <label className="block">
-          <span className="label">Dataset</span>
+          <span className="label">{t('Dataset')}</span>
           <select className="field" value={datasetId} onChange={(e) => setDatasetId(e.target.value)}>
             {DATASETS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
           </select>
         </label>
         <div className="grid grid-cols-2 gap-2">
-          <label><span className="label">From</span><input type="date" required className="field" value={start} onChange={(e) => setStart(e.target.value)} /></label>
-          <label><span className="label">To</span><input type="date" required className="field" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+          <label><span className="label">{t('From')}</span><input type="date" required className="field" value={start} onChange={(e) => setStart(e.target.value)} /></label>
+          <label><span className="label">{t('To')}</span><input type="date" required className="field" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
         </div>
         <label className="block">
-          <span className="label">Cloud cover up to {cloud}%</span>
+          <span className="label">{t('Cloud cover up to')} {cloud}%</span>
           <input type="range" min={0} max={100} step={5} value={cloud} onChange={(e) => setCloud(Number(e.target.value))} />
         </label>
-        <button type="submit" className="btn btn-line w-full" disabled={state.busy}>{state.busy ? 'Searching' : 'Search the map view'}</button>
+        <button type="submit" className="btn btn-line w-full" disabled={state.busy}>{state.busy ? t('Searching') : t('Search the map view')}</button>
       </form>
       {state.error && <p className="p-3 text-bad" role="alert">{state.error}</p>}
       {state.items?.length === 0 && (
-        <p className="p-3 text-soft">No scenes match. Allow more cloud, widen the dates or move the map.</p>
+        <p className="p-3 text-soft">{t('No scenes match. Allow more cloud, widen the dates or move the map.')}</p>
       )}
       {!!state.items?.length && (
         <>
           <label className="flex items-center gap-2 px-3 pt-3">
-            <span className="shrink-0 text-xs text-soft">Show as</span>
+            <span className="shrink-0 text-xs text-soft">{t('Show as')}</span>
             <select className="field" value={composite} onChange={(e) => setComposite(e.target.value as CompositeId)}>
-              {COMPOSITES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              {COMPOSITES.map((c) => <option key={c.id} value={c.id}>{t(c.label)}</option>)}
             </select>
           </label>
           <ul className="p-3 pt-2">
@@ -104,13 +105,13 @@ export function StacPanel() {
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium tabular-nums">{(item.properties.datetime ?? '').slice(0, 10)}</span>
-                    <span className="block text-xs text-soft">{cover == null ? 'Cloud unknown' : `${cover.toFixed(cover < 1 ? 1 : 0)}% cloud`}</span>
+                    <span className="block text-xs text-soft">{cover == null ? t('Cloud unknown') : `${cover.toFixed(cover < 1 ? 1 : 0)}% ${t('cloud')}`}</span>
                     <span className="block truncate text-xs text-soft" title={item.id}>{item.id}</span>
                   </span>
                   <span className="grid shrink-0 grid-cols-2 content-start">
-                    <IconButton icon={Plus} label="Add to map" disabled={adding !== null} active={adding === item.id} onClick={() => void add(item, state.dataset!)} />
-                    <IconButton icon={Code2} label="Insert Python code" onClick={() => insert(item, state.dataset!)} />
-                    <IconButton icon={SquareDashed} label="Zoom to scene" onClick={() => fitBounds(item.bbox)} />
+                    <IconButton icon={Plus} label={t('Add to map')} disabled={adding !== null} active={adding === item.id} onClick={() => void add(item, state.dataset!)} />
+                    <IconButton icon={Code2} label={t('Insert Python code')} onClick={() => insert(item, state.dataset!)} />
+                    <IconButton icon={SquareDashed} label={t('Zoom to scene')} onClick={() => fitBounds(item.bbox)} />
                   </span>
                 </li>
               );
