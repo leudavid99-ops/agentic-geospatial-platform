@@ -1,5 +1,5 @@
 /**
- * Copies Pyodide and DuckDB-WASM into public/vendor, so that a deployment needs no CDN.
+ * Copies Pyodide, DuckDB-WASM and GDAL into public/vendor, so that a deployment needs no CDN.
  *
  *   npm run vendor                   the packages that the samples use
  *   npm run vendor -- xarray scipy   and more Pyodide packages
@@ -61,5 +61,10 @@ for (const file of ['duckdb-eh.wasm', 'duckdb-mvp.wasm']) {
 for (const name of EXTENSIONS) {
   const path = `${DUCKDB_VERSION}/wasm_eh/${name}.duckdb_extension.wasm`;
   await download(`https://extensions.duckdb.org/${path}`, new URL(`duckdb-extensions/${path}`, out));
+}
+const gdal = new URL('gdal/', out);
+await mkdir(gdal, { recursive: true });
+for (const file of ['gdal3WebAssembly.wasm', 'gdal3WebAssembly.data']) {
+  await cp(new URL(`gdal3.js/dist/package/${file}`, modules), new URL(file, gdal));
 }
 console.log('Done. Set the VITE_*_URL values from .env.example, then run npm run build.');

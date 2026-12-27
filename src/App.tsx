@@ -4,6 +4,7 @@ import { importAll } from './agent/agent.ts';
 import { Chat } from './components/Chat.tsx';
 import { ConsolePane } from './components/ConsolePane.tsx';
 import { EditorPane } from './components/EditorPane.tsx';
+import { ExportDialog } from './components/ExportDialog.tsx';
 import { ImportDialog } from './components/ImportDialog.tsx';
 import { MapPane } from './components/MapPane.tsx';
 import { SettingsDialog } from './components/SettingsDialog.tsx';
@@ -124,6 +125,7 @@ export function App() {
       </main>
       {dialog === 'settings' && <SettingsDialog />}
       {dialog === 'import' && <ImportDialog />}
+      {dialog === 'export' && <ExportDialog />}
       <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-4">
         {notice && (
           <p className={`max-w-xl rounded border px-3.5 py-2 text-sm ${notice.tone === 'error' ? 'border-bad bg-[#3a2527]' : 'border-line bg-raised'}`}>

@@ -1,15 +1,14 @@
 import { Code2, Download, Import, Settings } from 'lucide-react';
-import { exportGeoJson, exportMapImage, exportNotebook } from '../geo/exporters.ts';
+import { exportMapImage, exportNotebook } from '../geo/exporters.ts';
 import { t } from '../i18n.ts';
 import { useLayers } from '../store/layers.ts';
 import { errorText, notify, openPanel, useWorkspace } from '../store/workspace.ts';
-import type { VectorLayer } from '../types.ts';
 import { PanelBar } from './Sidebar.tsx';
 import { IconButton, Menu } from './ui.tsx';
 
 export function Toolbar() {
   const { projectName, codeOpen } = useWorkspace();
-  const vectors = useLayers((s) => s.layers).filter((l): l is VectorLayer => l.kind === 'vector');
+  const vectors = useLayers((s) => s.layers.some((l) => l.kind === 'vector'));
   const untitled = projectName === 'Untitled project';
   return (
     <header className="flex h-12 shrink-0 items-center gap-1 border-b border-line bg-shelf px-3">
@@ -26,6 +25,10 @@ export function Toolbar() {
       <Menu
         label={t('Export')} icon={Download}
         items={[
+          {
+            label: t('Export a layer'), detail: vectors ? t('GeoPackage, File Geodatabase, Shapefile, CSV and more') : t('Add a vector layer first'), disabled: !vectors,
+            onSelect: () => useWorkspace.setState({ dialog: 'export', exporting: null }),
+          },
           { label: t('Map image'), detail: t('PNG of the current view'), onSelect: () => void exportMapImage().catch((e: unknown) => notify(errorText(e), 'error')) },
           {
             label: t('Jupyter notebook'), detail: t('Both editor tabs, with layers embedded'),
@@ -34,8 +37,6 @@ export function Toolbar() {
               if (skipped.length) notify(t('Too large to embed, so left out: {names}', { names: skipped.join(', ') }));
             },
           },
-          ...vectors.slice(0, 12).map((l) => ({ label: t('{name} as GeoJSON', { name: l.name }), onSelect: () => exportGeoJson(l) })),
-          ...(vectors.length ? [] : [{ label: 'GeoJSON', detail: t('Add a vector layer first'), disabled: true, onSelect: () => {} }]),
         ]}
       />
       <span className="mx-1.5 h-5 w-px shrink-0 bg-line" aria-hidden />

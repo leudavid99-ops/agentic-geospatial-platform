@@ -70,7 +70,7 @@ geoai-workbench/
 ├── public/_headers           headers for Cloudflare Pages and Netlify
 ├── Dockerfile, nginx.conf    self-hosted frontend
 ├── docker-compose.yml        frontend, plus the sidecar under a profile
-├── scripts/                  self-host the Pyodide and DuckDB files, check the geoservices
+├── scripts/                  self-host the Pyodide, DuckDB and GDAL files, check the geoservices
 ├── src/
 │   ├── main.tsx, App.tsx, index.css
 │   ├── types.ts, config.ts
@@ -82,7 +82,8 @@ geoai-workbench/
 │   │   ├── run.ts            run and stop, for both languages
 │   │   ├── python/           worker, client, geoai_map.py
 │   │   └── sql/              DuckDB client, layer ↔ table sync
-│   ├── geo/                  COG protocol, importers, exporters, Turf tools, pacing
+│   ├── geo/                  COG protocol, importers, Turf tools, pacing
+│   │   └── export/           column types, GeoParquet and CSV writers, GDAL worker for the other formats
 │   ├── geoservices/          WMS, WMTS and WFS: catalogue, capabilities, tiles, features
 │   ├── stac/                 catalogs, search, URL signing
 │   ├── ai/                   OpenAI-compatible client, instructions and context for the model

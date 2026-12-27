@@ -292,13 +292,10 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     await shoot(page, 'layers');
 
     const save = async (item) => {
-      await page.getByRole('button', { name: 'Export' }).click();
+      await page.getByRole('banner').getByRole('button', { name: 'Export' }).click();
       const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: item }).click()]);
       return [d.suggestedFilename(), await readFile(await d.path())];
     };
-    const [geojsonName, geojson] = await save('Cities as GeoJSON');
-    assert.equal(geojsonName, 'cities.geojson');
-    assert.equal(JSON.parse(geojson).features.length, 1251);
     const [, png] = await save('Map image');
     assert(png.length > 50_000, `map image is only ${png.length} bytes`);
     const [, notebook] = await save('Jupyter notebook');
@@ -308,6 +305,54 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
       await writeFile(`${process.env.SHOTS}/export.ipynb`, notebook);
       await writeFile(`${process.env.SHOTS}/export.png`, png);
     }
+  },
+
+  /** Every format from the dialog. KEEP=<dir> saves the files, to check them with other software. */
+  async export({ page }) {
+    const properties = (i) => ({ Name: ['Zürich', 'Élan, "Co"; x', '日本語'][i], 'Fläche in m²': [1.5, 0.1, -3][i], plz: '0400', aktiv: i > 0, datum: '2024-01-05' });
+    const ring = (x) => [[x, 47.5], [x + 0.01, 47.5], [x + 0.01, 47.51], [x, 47.51], [x, 47.5]];
+    const data = {
+      type: 'FeatureCollection', features: [
+        { type: 'Feature', properties: properties(0), geometry: { type: 'Polygon', coordinates: [ring(7.6)] } },
+        { type: 'Feature', properties: properties(1), geometry: { type: 'MultiPolygon', coordinates: [[ring(7.62)], [ring(7.64)]] } },
+        { type: 'Feature', properties: properties(2), geometry: { type: 'Polygon', coordinates: [ring(7.66)] } },
+      ],
+    };
+    await page.getByRole('banner').getByRole('button', { name: 'Import data' }).click();
+    await page.getByTestId('file-input').setInputFiles({ name: 'Flächen Test.geojson', mimeType: 'application/geo+json', buffer: Buffer.from(JSON.stringify(data)) });
+    await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 60_000 });
+    await page.getByRole('banner').getByRole('button', { name: 'Export' }).click();
+    await page.getByRole('menuitem', { name: 'Export a layer' }).click();
+    const dialog = page.getByRole('dialog');
+    const files = {};
+    for (const [label, name] of [['GeoPackage', 'flaechen_test.gpkg'], ['File Geodatabase', 'flaechen_test.gdb.zip'], ['GeoParquet', 'flaechen_test.parquet'],
+      ['FlatGeobuf', 'flaechen_test.fgb'], ['GeoJSON', 'flaechen_test.geojson'], ['Shapefile', 'flaechen_test_shp.zip'], ['CSV', 'flaechen_test.csv']]) {
+      await dialog.getByRole('radio', { name: label }).check();
+      const [d] = await Promise.all([page.waitForEvent('download', { timeout: 90_000 }), dialog.getByRole('button', { name: 'Export', exact: true }).click()]);
+      await dialog.getByText(`Saved as ${name}`).waitFor();
+      assert.equal(d.suggestedFilename(), name);
+      files[label] = await readFile(await d.path());
+      if (process.env.KEEP) await d.saveAs(`${process.env.KEEP}/${name}`);
+      if (label === 'Shapefile') await shoot(page, 'export');
+    }
+    assert.deepEqual(JSON.parse(files.GeoJSON).features.map((f) => [f.properties, f.geometry]), data.features.map((f) => [f.properties, f.geometry]));
+    assert.equal(files.GeoPackage.subarray(0, 15).toString(), 'SQLite format 3');
+    assert.equal(files.FlatGeobuf.subarray(0, 3).toString(), 'fgb');
+    assert.equal(files.GeoParquet.subarray(0, 4).toString(), 'PAR1');
+    assert.match(files.CSV.toString(), /WKT_LV95[\s\S]*Zürich,1\.5,0400,/);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    // What the app reads back from its own files lies where it was.
+    await page.getByRole('banner').getByRole('button', { name: 'Import data' }).click();
+    await page.getByTestId('file-input').setInputFiles([
+      { name: 'back_shp.zip', mimeType: 'application/zip', buffer: files.Shapefile }, { name: 'back.parquet', mimeType: 'application/octet-stream', buffer: files.GeoParquet }]);
+    await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 60_000 });
+    await setCode(page, 'sql', `SELECT (SELECT round(sum(ST_Area(geom)) * 1e6) FROM flachen_test) AS a, (SELECT round(sum(ST_Area(geom)) * 1e6) FROM back_shp) AS b, (SELECT round(sum(ST_Area(geom)) * 1e6) FROM back) AS c;`);
+    const r = await run(page);
+    assert.match(r.text, /400\s+400\s+400/, r.text);
+
+    const [d] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), ask(page, 'Exportiere die Flächen Test als FlatGeobuf')]);
+    assert.equal(d.suggestedFilename(), 'flaechen_test.fgb');
   },
 
   /** The built-in commands, on live OpenStreetMap data and without any AI. */

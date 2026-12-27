@@ -13,7 +13,7 @@ export interface Call { name: string; args: Record<string, unknown> }
 const SPLIT = /\s*(?:[;\n]+|\.\s+|,?\s*\b(?:und\s+)?(?:dann|danach|anschliessend|anschließend)\b|,?\s*\b(?:and\s+)?then\b|,)\s*/i;
 const FETCH = 'lad|lade|hol|hole|fuge|füge|importiere|importier|offne|öffne|bring|bringe|load|add|get|fetch|import|open';
 const LOAD = `${FETCH}|zeig|zeige|stell|stelle|suche|finde|show|display|find`;
-const WORK = 'puffer|puffere|buffer|verschneid|verschneide|schneide|ziehe|farb|farbe|färbe|faerbe|losch|losche|lösche|loesche|entfern|entferne|zahl|zahle|zähle|zaehle|zoom|zoome|blende|berechne|miss|intersect|clip|color|colour|remove|delete|count|hide|measure|calculate|subtract|merge|dissolve';
+const WORK = 'puffer|puffere|buffer|verschneid|verschneide|schneide|ziehe|farb|farbe|färbe|faerbe|losch|losche|lösche|loesche|entfern|entferne|zahl|zahle|zähle|zaehle|zoom|zoome|blende|berechne|miss|intersect|clip|color|colour|remove|delete|count|hide|measure|calculate|subtract|merge|dissolve|exportiere|exportier|export|speichere|speicher|sichere|save|download';
 const VERB = new RegExp(`^(?:${LOAD}|${WORK})(?=\\s)`, 'i');
 const AND_VERB = new RegExp(`\\s+(?:und|and)\\s+(?=(?:${LOAD}|${WORK})\\s)`, 'i');
 
@@ -146,7 +146,32 @@ function plain(raw: string): string {
   return wish ? `Lade ${text}` : text;
 }
 
+const FILE_FORMATS: [RegExp, string][] = [
+  [/\b(?:geo ?packages?|gpkg)\b/i, 'gpkg'], [/\b(?:file ?gdb|gdb|(?:esri )?(?:file )?geodatabases?|geodatenbank)\b/i, 'gdb'],
+  [/\b(?:flat ?geobuf|fgb)\b/i, 'fgb'], [/\b(?:geo ?)?parquet\b/i, 'parquet'], [/\bgeo ?json\b/i, 'geojson'], [/\b(?:shape ?files?|shapes?|shp)\b/i, 'shp'], [/\b(?:csv|excel)\b/i, 'csv'],
+];
+const SAVE = /^(?:exportiere?|export|speichere?|sichere|save|download)\b|\b(?:exportieren|speichern|herunterladen|download(?:en)?|herunter|export)$/i;
+
+/** "Exportiere die Gebäude als GeoPackage in LV95", "Lade den Wald in Bern als Shapefile herunter" */
+function exportCall(raw: string, previous: Call[]): Call[] | null {
+  const text = raw.trim().replace(POLITE, '').replace(/[\s.!?]+$/, '').replace(WISH, '').replace(/[\s,]+(?:bitte|please)$/i, '').trim();
+  const format = FILE_FORMATS.find(([word]) => word.test(text));
+  if (!SAVE.test(text) || /https?:\/\//.test(text) || (!format && !/^\S*export|exportieren$/i.test(text))) return null;
+  const degrees = /\b(?:wgs ?84|epsg:?4326|4326)\b/i;
+  const swiss = /\b(?:lv ?95|epsg:?2056|2056|ch1903\+?)(?=\W|$)/i;
+  const crs = degrees.test(text) ? 'EPSG:4326' : swiss.test(text) ? 'EPSG:2056' : null;
+  let rest = text;
+  for (const word of [degrees, swiss, ...(format ? [format[0]] : [])]) rest = rest.replace(new RegExp(`\\s*(?:\\b(?:als|as|in|im|ins|to|nach|mit|with)\\s+(?:(?:eine?n?|an?|dem|das|the)\\s+)?)?${word.source}(?:[- ]?(?:datei|file|format))?`, 'i'), ' ');
+  rest = rest.replace(/\s*\b(?:auf|on|to) (?:(?:meine[nm]?|den|dem|my|the) )?(?:computer|rechner|mac|pc)\b/i, ' ').trim();
+  // Something that is not on the map yet is loaded first.
+  const fetched = /^(?:lade?|hole?)\s/i.test(rest) && placeIn(rest.replace(SAVE, '')) ? clause(rest.replace(SAVE, '').trim(), previous) : null;
+  const layer = ref(rest.replace(SAVE, '').replace(/^\s*(?:lade?|hole?)\s+/i, '').replace(SAVE, ''));
+  return [...(fetched ?? []), { name: 'export_layer', args: { layer: fetched ? '' : layer, format: format?.[1] ?? 'gpkg', ...(crs ? { crs } : {}) } }];
+}
+
 function clause(raw: string, previous: Call[]): Call[] | null {
+  const saved = exportCall(raw, previous);
+  if (saved) return saved;
   const text = plain(raw);
   const key = fold(text);
   if (!key) return [];

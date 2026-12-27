@@ -20,7 +20,9 @@ interface WorkspaceState {
   codeOpen: boolean;
   /** The panel on the right. */
   panel: PanelId | null;
-  dialog: 'settings' | 'import' | null;
+  dialog: 'settings' | 'import' | 'export' | null;
+  /** Layer the export dialog starts with. */
+  exporting: string | null;
   notice: { text: string; tone: 'info' | 'error' } | null;
 }
 
@@ -38,6 +40,7 @@ export const useWorkspace = create<WorkspaceState>(() => ({
   codeOpen: false,
   panel: 'layers',
   dialog: null,
+  exporting: null,
   notice: null,
 }));
 
