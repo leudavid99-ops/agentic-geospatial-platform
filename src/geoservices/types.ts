@@ -5,6 +5,8 @@ export type ServiceType = 'WMS' | 'WMTS' | 'WFS';
 /** One layer of a map or feature service. */
 export interface ServiceLayer {
   service: ServiceType;
+  /** An OGC API Features, the successor of WFS. */
+  api?: boolean;
   /** Address of the service. For WMTS, of its capabilities. */
   url: string;
   /** Name the service knows the layer by. */
@@ -16,3 +18,5 @@ export interface ServiceLayer {
   legend: string | null;
   metadata?: Metadata | null;
 }
+
+export const serviceName = (l: ServiceLayer) => (l.api ? 'OGC API' : l.service);

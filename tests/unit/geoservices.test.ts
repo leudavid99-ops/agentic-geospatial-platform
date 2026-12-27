@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseCommand } from '../../src/agent/commands.ts';
 import { BACKGROUNDS } from '../../src/geoservices/backgrounds.ts';
 import { backgroundFor } from '../../src/geoservices/catalog.ts';
 import { serviceTypeOf, serviceUrl, epsgOf } from '../../src/geoservices/ows.ts';
+import { apiRoot, collectionIn, listCollections, loadItems } from '../../src/geoservices/ogcapi.ts';
 import { CANTONS, ownerIn, withoutOwner } from '../../src/geoservices/owners.ts';
 import { getMapUrl, mercatorBox } from '../../src/geoservices/tiles.ts';
 import { reader } from '../../src/geoservices/wfs.ts';
@@ -76,5 +77,44 @@ describe('coordinates of a WFS', () => {
     near(read(600000, 200000));
     near(read(7.4386, 46.9511));
     near(read(46.9511, 7.4386));
+  });
+});
+
+describe('OGC API Features', () => {
+  it('finds the service in any address below it', () => {
+    const root = 'https://api.geo.bs.ch/ogc/v1/wfs3';
+    for (const tail of ['', '/', '/collections', '/collections.json', '/collections/ab%20c/items?limit=1']) expect(apiRoot(root + tail)).toBe(root);
+    expect(apiRoot('https://x.org/features/collections/a')).toBe('https://x.org/features');
+    for (const other of ['https://wfs.geo.bs.ch/', 'https://x.ch/ogc/wms', 'https://x.ch/ows?SERVICE=WFS&ogc=1', 'https://x.ch/wfs/index.html']) expect(apiRoot(other)).toBeNull();
+    expect(collectionIn(`${root}/collections/ab%20c/items?limit=1`)).toBe('ab c');
+    expect(call(`Lade ${root}/`)).toMatchObject([{ name: 'add_geoservice', args: { as: 'data' } }]);
+  });
+
+  it('reads all pages and says what is rounded', async () => {
+    const root = 'https://api.example.org/ogc/v1/wfs3';
+    const asked: string[] = [];
+    const feature = (i: number) => ({ type: 'Feature', id: String(i), properties: { nr: `00${i}`, liste: [1, 2] }, geometry: i === 2 ? null : { type: 'Point', coordinates: [7.5 + i / 1e6, 47.500001] } });
+    vi.stubGlobal('fetch', (address: string) => {
+      const u = new URL(address);
+      asked.push(u.pathname + u.search);
+      const json = (body: object, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
+      if (u.pathname.endsWith('/collections')) return json({ collections: [{ id: 'a b', title: 'Wald', crs: ['http://www.opengis.net/def/crs/OGC/1.3/CRS84'], extent: { spatial: { bbox: [[7.5, 47.5, 7.7, 47.6]] } } }] });
+      if (Number(u.searchParams.get('limit')) > 1000) return json({}, 400);
+      const start = Number(u.searchParams.get('offset') ?? 0);
+      const more = start + 2 < 5;
+      // The server names itself as it is known behind its proxy.
+      return json({ features: [0, 1].map((k) => feature(start + k)).slice(0, 5 - start), numberMatched: 5, links: more ? [{ rel: 'next', href: `http://inner:80/wfs3/collections/a b/items?limit=1000&offset=${start + 2}` }] : [] });
+    });
+    try {
+      const [layer] = await listCollections(root);
+      expect(layer).toMatchObject({ name: 'a b', title: 'Wald', api: true, bbox: [7.5, 47.5, 7.7, 47.6] });
+      const { features, note } = await loadItems(layer!, null, { signal: new AbortController().signal, onPart: () => {} });
+      expect(features.map((f) => f.id)).toEqual(['0', '1', '3', '4']);
+      expect(features[1]!.properties).toEqual({ nr: '001', liste: '[1,2]' });
+      expect(note).toBe('1 objects without a shape are left out. The service rounds the coordinates to about 10 cm.');
+      expect(asked.at(-1)).toBe('/ogc/v1/wfs3/collections/a%20b/items?limit=1000&offset=4');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

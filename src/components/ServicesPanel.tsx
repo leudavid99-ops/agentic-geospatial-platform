@@ -1,10 +1,10 @@
 import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { addServiceData, addServiceMap, layerKey } from '../geoservices/add.ts';
 import { BACKGROUNDS } from '../geoservices/backgrounds.ts';
-import { searchCatalog } from '../geoservices/catalog.ts';
+import { missingService, searchCatalog } from '../geoservices/catalog.ts';
 import { listLayers } from '../geoservices/ows.ts';
 import { CANTONS, OWNER_IDS, ownerBox, ownerName } from '../geoservices/owners.ts';
-import type { ServiceLayer, ServiceType } from '../geoservices/types.ts';
+import { serviceName, type ServiceLayer, type ServiceType } from '../geoservices/types.ts';
 import { getLanguage, t } from '../i18n.ts';
 import { viewPlace } from '../agent/places.ts';
 import { useLayers } from '../store/layers.ts';
@@ -68,6 +68,7 @@ export function ServicesPanel() {
   const key = query.trim().toLowerCase();
   const own = listed?.layers.filter((l) => !key || `${l.title} ${l.name}`.toLowerCase().includes(key));
   const rows = own ? own.slice(0, 80) : (found?.hits ?? []);
+  const gap = !listed && found && !state.busy && service !== 'WMS' && service !== 'WMTS' ? missingService(owner) : '';
   const total = own ? own.length : (found?.total ?? 0);
 
   return (
@@ -104,7 +105,7 @@ export function ServicesPanel() {
         </div>
         <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); void read(); }}>
           <label className="min-w-0 flex-1">
-            <span className="label">{t('Or the address of a WMS, WMTS or WFS')}</span>
+            <span className="label">{t('Or the address of a WMS, WMTS, WFS or OGC API')}</span>
             <input type="url" required className="field" value={address} placeholder="https://" onChange={(e) => setAddress(e.target.value)} />
           </label>
           <button type="submit" className="btn btn-line" disabled={state.busy}>{t('Open')}</button>
@@ -114,6 +115,7 @@ export function ServicesPanel() {
       {state.busy && !rows.length && <p className="p-3 text-soft">{t('Searching')}</p>}
       {!state.busy && !state.error && !rows.length && <p className="p-3 text-soft">{t('Nothing found. Try another word, for example the one the canton uses itself.')}</p>}
       <ul data-testid="services">{rows.map((l) => <Row key={layerKey(l)} layer={l} whole={!listed && owner.startsWith('KT_')} detail={rows.some((o) => o !== l && o.title === l.title && o.service === l.service)} />)}</ul>
+      {gap && <p className="p-3 text-xs text-soft">{gap}</p>}
       {total > rows.length && <p className="p-3 text-soft">{t('and {n} more', { n: (total - rows.length).toLocaleString(getLanguage()) })}</p>}
       {!listed && (
         <p className="p-3 text-xs text-soft">
@@ -151,7 +153,7 @@ function Row({ layer, detail, whole }: { layer: ServiceLayer; detail: boolean; w
       <p className="leading-snug [overflow-wrap:anywhere]" title={layer.name}>{layer.title}</p>
       {detail && <p className="text-xs text-soft [overflow-wrap:anywhere]">{layer.name}, {new URL(layer.url).pathname.split('/').findLast((x) => x && !/^(wms|wfs|WMSServer|WFSServer|MapServer)$/.test(x)) ?? new URL(layer.url).host}</p>}
       <div className="mt-1 flex items-center gap-1.5">
-        <span className="min-w-0 flex-1 truncate text-xs text-soft">{layer.service}{layer.owner ? `, ${ownerName(layer.owner)}` : ''}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-soft">{serviceName(layer)}{layer.owner ? `, ${ownerName(layer.owner)}` : ''}</span>
         {busy ? (
           <><span className="text-xs text-soft tabular-nums">{busy}</span><button type="button" className="btn btn-line !px-2 !py-0.5 text-xs" onClick={() => job.current?.abort()}>{t('Stop')}</button></>
         ) : layer.service === 'WFS' ? (

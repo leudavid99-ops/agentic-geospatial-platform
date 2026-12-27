@@ -8,7 +8,7 @@ Write what you need, and watch the data arrive on the map. GeoAI Workbench is a 
 - **The map** is MapLibre GL with deck.gl on free basemaps. Layers grow on it while they load. You can draw, measure, inspect and style.
 - **Python and SQL** are one click away under **Code**: geopandas, shapely, scikit-learn, rasterio and matplotlib in WebAssembly (Pyodide), and DuckDB with its spatial extension. Every vector layer is a table.
 - **Imagery** comes from public STAC catalogs (Earth Search and Planetary Computer) and is read straight from cloud-optimized GeoTIFFs.
-- **Maps and data of the Swiss cantons** come from their own WMS, WMTS and WFS services, as background maps, layers or data. Any other service works by address.
+- **Maps and data of the Swiss cantons** come from their own WMS, WMTS, WFS and OGC API Features services, as background maps, layers or data. Any other service works by address.
 - **An optional backend** in Docker adds SAM segmentation, object detection, and NDVI and NDWI time series.
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the parts fit together.
@@ -97,7 +97,9 @@ Services in the Swiss grid (LV95 and LV03) are drawn onto the web map in the bro
 
 Tested from a server abroad, with maps loading in the browser: AI, AR, BS (without the aerial photo), FR, GL, LU, NW, OW, SH, SZ, TI, UR, VD, ZH and swisstopo. BE, BL, GE, GR, JU, NE, SG, SO, TG, VS, ZG, AG and geodienste.ch refuse connections from there, so they are untested. To see which backgrounds your own connection can use, run `npm run check:geoservices`. The app loads services straight from the canton, without a proxy, so a service that does not allow access from browsers cannot be shown.
 
-The list of layers is [geoservice_harvester_poc](https://github.com/davidoesch/geoservice_harvester_poc) by David Oesch, updated weekly and loaded when you first search. Set `VITE_GEOSERVICES_URL` to use your own copy.
+Basel-Stadt is moving its datasets from the WFS to a new service, [OGC API Features](https://api.geo.bs.ch/ogc/v1/wfs3/). The app asks it directly for its datasets, so new ones appear in the search and in the chat without an update. Any other OGC API Features works by address. The service in Basel gives coordinates in WGS 84 only. If they are rounded, the app says to what size, and it switches to LV95 by itself once the service offers it. This part was tested with a QGIS Server, which the canton uses too, because api.geo.bs.ch refuses connections from the test server. Check it with `npm run check:geoservices`.
+
+The list of all other layers is [geoservice_harvester_poc](https://github.com/davidoesch/geoservice_harvester_poc) by David Oesch, updated weekly and loaded when you first search. Set `VITE_GEOSERVICES_URL` to use your own copy.
 
 ### What leaves your browser
 

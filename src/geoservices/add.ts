@@ -12,6 +12,7 @@ import { loadCatalog } from './catalog.ts';
 import { lookUp } from './geocat.ts';
 import { metadataOf } from './metadata.ts';
 import { wmsCrs, wmtsGrid } from './ows.ts';
+import { loadItems } from './ogcapi.ts';
 import { creditOf, ownerBox, ownerName } from './owners.ts';
 import { getMapUrl, mercatorBox, serviceTile } from './tiles.ts';
 import type { ServiceLayer } from './types.ts';
@@ -136,7 +137,7 @@ export async function addServiceData(l: ServiceLayer, { area, signal, onProgress
     added = layer;
     return layer;
   };
-  const { features, note } = await loadWfs(l, area, {
+  const { features, note, partial } = await (l.api ? loadItems : loadWfs)(l, area, {
     signal,
     onPart: (f, total) => {
       if (f.length) show(f);
@@ -144,5 +145,5 @@ export async function addServiceData(l: ServiceLayer, { area, signal, onProgress
     },
   });
   if (!features.length) throw new NothingHere(t('"{name}" has no objects here.', { name: l.title }));
-  return { layer: show(features, !!area || !!note), note };
+  return { layer: show(features, !!area || partial), note };
 }
