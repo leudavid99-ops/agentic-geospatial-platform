@@ -5,7 +5,7 @@ import type { Language, SavedScript } from '../types.ts';
 
 export type EngineStatus = 'idle' | 'loading' | 'ready' | 'running' | 'error';
 
-export type PanelId = 'layers' | 'imagery' | 'tools' | 'scripts';
+export type PanelId = 'layers' | 'services' | 'imagery' | 'tools' | 'scripts';
 
 interface WorkspaceState {
   projectName: string;

@@ -8,6 +8,7 @@ Write what you need, and watch the data arrive on the map. GeoAI Workbench is a 
 - **The map** is MapLibre GL with deck.gl on free basemaps. Layers grow on it while they load. You can draw, measure, inspect and style.
 - **Python and SQL** are one click away under **Code**: geopandas, shapely, scikit-learn, rasterio and matplotlib in WebAssembly (Pyodide), and DuckDB with its spatial extension. Every vector layer is a table.
 - **Imagery** comes from public STAC catalogs (Earth Search and Planetary Computer) and is read straight from cloud-optimized GeoTIFFs.
+- **Maps and data of the Swiss cantons** come from their own WMS, WMTS and WFS services, as background maps, layers or data. Any other service works by address.
 - **An optional backend** in Docker adds SAM segmentation, object detection, and NDVI and NDWI time series.
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the parts fit together.
@@ -45,6 +46,8 @@ These work without AI, in English and German:
 | Count the schools per district | Counts points in the polygons of a layer |
 | Show the boundary of Zurich | Adds the outline of a place |
 | Show NDVI for the map view | Finds the clearest recent Sentinel-2 image |
+| Zeige das Orthofoto vom Kanton Zürich | Sets a cantonal map as the background |
+| Lade die Haltestellen vom Kanton Zürich als Daten | Loads a cantonal WFS as a layer you can analyze |
 | Color the buildings by height, hide the rivers | Styles layers |
 
 OpenStreetMap kinds include buildings, roads, railways, paths, rivers, lakes, forests, parks, farmland, schools, hospitals, restaurants, shops, stations and stops. `src/agent/osmKinds.ts` has the full list. A request covers up to a large city; for bigger areas, small objects are left out, and the answer says so.
@@ -68,10 +71,25 @@ Quit the Ollama app first if it is already running. Replace the address with you
 
 The model can load data and run the analysis tools by itself. Before it runs Python, it shows you the code and waits for your click.
 
+## Geoservices of the Swiss cantons
+
+There are three ways to them:
+
+- **The basemap menu** on the map lists ready-made backgrounds: aerial photos and base maps of the cantons that publish them, and the national maps of swisstopo for all others.
+- **Geoservices**, next to Layers, searches about 44,000 layers of all 26 cantons, the Confederation, geodienste.ch and some cities. Use a WMS or WMTS as **Background** or **Layer**, and load a WFS as data for the visible area. The same panel opens the address of any WMS, WMTS or WFS.
+- **The chat**: "Zeige die Gefahrenkarte vom Kanton Uri", "Lade Fruchtfolgeflächen vom Kanton Zürich als Daten", or an address with "als Hintergrund". "Lade" prefers data, "Zeige" a map image.
+
+Services in the Swiss grid (LV95 and LV03) are drawn onto the web map in the browser. WFS data becomes a normal layer, so buffers, overlays and SQL work on it. Click a WMS layer to read its values.
+
+Tested from a server abroad, with maps loading in the browser: AI, AR, BS (without the aerial photo), FR, GL, LU, NW, OW, SH, SZ, TI, UR, VD, ZH and swisstopo. BE, BL, GE, GR, JU, NE, SG, SO, TG, VS, ZG, AG and geodienste.ch refuse connections from there, so they are untested. To see which backgrounds your own connection can use, run `npm run check:geoservices`. The app loads services straight from the canton, without a proxy, so a service that does not allow access from browsers cannot be shown.
+
+The list of layers is [geoservice_harvester_poc](https://github.com/davidoesch/geoservice_harvester_poc) by David Oesch, updated weekly and loaded when you first search. Set `VITE_GEOSERVICES_URL` to use your own copy.
+
 ### What leaves your browser
 
 - **Place names** you mention go to Nominatim (OpenStreetMap) or, if that fails, Photon (komoot).
 - **The chat** goes to a model only if you connect one: your messages, the script in the open editor tab, the last error, the map area, the names of your layers and columns with an example value, and the results of each step, including the first rows of a query. Whole datasets are not sent. With Ollama, all of this stays on your computer.
+- **Geoservices** receive the map area you look at, straight from your browser.
 - Everything else is computed in the browser.
 
 ## Code
@@ -200,6 +218,7 @@ npm run typecheck
 npm test                                   # unit tests
 npx playwright install chromium            # once
 npm run build && npm run test:e2e          # real browser, live services
+npm run check:geoservices                  # which cantonal services answer
 cd backend && pip install pytest httpx && python -m pytest
 ```
 
@@ -211,9 +230,10 @@ The browser tests include the backend when one is running.
 - Distances in *near* and *buffer* are computed on a local plane, which suits areas up to the size of a region.
 - Browser Python has one thread and at most 4 GB of memory. Packages with compiled code work only when Pyodide ships them.
 - Remote files must allow cross-origin requests.
+- A WFS layer stops at 150,000 objects or 2 million corner points. Curves in GML become straight pieces between their given points. Swiss coordinates are converted with the standard formula, which is accurate to about a metre.
 - Landsat pixels come from Planetary Computer with a free, anonymous, short-lived token that the app requests for you.
 - `npm audit` reports two issues in `dompurify`, which Monaco Editor bundles. The only fix npm offers is an older Monaco.
 
 ## License and data
 
-The code is [CC0 1.0](LICENSE), public domain. Libraries keep their own licenses. Sample cities and countries are from Natural Earth (public domain). Basemaps are © OpenStreetMap contributors, through OpenFreeMap, CARTO and OpenStreetMap, whose tile servers have usage policies for busy sites. The same goes for the public [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) and [Photon](https://photon.komoot.io) place search. Data you load from OpenStreetMap is under the [ODbL](https://www.openstreetmap.org/copyright), so credit it when you publish results. Sentinel-2 images contain modified Copernicus data.
+The code is [CC0 1.0](LICENSE), public domain. Libraries keep their own licenses. Sample cities and countries are from Natural Earth (public domain). Basemaps are © OpenStreetMap contributors, through OpenFreeMap, CARTO and OpenStreetMap, whose tile servers have usage policies for busy sites. The same goes for the public [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) and [Photon](https://photon.komoot.io) place search. Data you load from OpenStreetMap is under the [ODbL](https://www.openstreetmap.org/copyright), so credit it when you publish results. Sentinel-2 images contain modified Copernicus data. Maps and data from geoservices are under the terms of their publisher, whom the map names in the corner.

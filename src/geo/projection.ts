@@ -3,6 +3,8 @@ import proj4 from 'proj4';
 export type Transform = (x: number, y: number) => [number, number];
 const LONLAT = '+proj=longlat +datum=WGS84 +no_defs';
 
+const SWISS = '+proj=somerc +lat_0=46.9524055555556 +lon_0=7.43958333333333 +k_0=1 +ellps=bessel +towgs84=674.374,15.056,405.346 +units=m +no_defs';
+
 /** Turns "EPSG:32632" or a proj4 string into a proj4 string. */
 export function resolveCrs(crs: string): string {
   const text = crs.trim();
@@ -12,10 +14,14 @@ export function resolveCrs(crs: string): string {
   if (code === 3857) {
     return '+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +no_defs';
   }
+  // Switzerland: LV95, and LV03 before it.
+  if (code === 2056) return `${SWISS} +x_0=2600000 +y_0=1200000`;
+  if (code === 21781) return `${SWISS} +x_0=600000 +y_0=200000`;
+  if (code > 25827 && code <= 25838) return `+proj=utm +zone=${code - 25800} +ellps=GRS80 +towgs84=0,0,0 +units=m +no_defs`;
   if (code > 32600 && code <= 32660) return `+proj=utm +zone=${code - 32600} +datum=WGS84 +units=m +no_defs`;
   if (code > 32700 && code <= 32760) return `+proj=utm +zone=${code - 32700} +south +datum=WGS84 +units=m +no_defs`;
   throw new Error(
-    `The browser cannot resolve the coordinate system "${crs}". Pass a proj4 string, or reproject to EPSG:4326, EPSG:3857 or a UTM zone.`,
+    `The browser cannot resolve the coordinate system "${crs}". Pass a proj4 string, or reproject to EPSG:4326, EPSG:3857, EPSG:2056 or a UTM zone.`,
   );
 }
 

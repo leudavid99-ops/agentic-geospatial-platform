@@ -1,3 +1,4 @@
+import { ownerIn, ownerName, withoutOwner } from '../geoservices/owners.ts';
 import { COLOR_WORDS } from './actions.ts';
 import { fold, kindsIn } from './osmKinds.ts';
 
@@ -58,6 +59,10 @@ function clause(raw: string, previous: Call[]): Call[] | null {
   if (!key) return [];
 
   const url = /https?:\/\/\S+/i.exec(text)?.[0]?.replace(/[),.;]+$/, '');
+  if (url && /wmts|wms|wfs|getcapabilities/i.test(url)) {
+    const query = subject(text.replace(url, ' '));
+    return [{ name: 'add_geoservice', args: { url, query, as: /wfs/i.test(url) ? 'data' : BACKDROP.test(key) ? 'background' : 'layer' } }];
+  }
   if (url) return [{ name: 'load_url', args: { url } }];
 
   // Removing, hiding, showing
@@ -132,6 +137,9 @@ function clause(raw: string, previous: Call[]): Call[] | null {
     return [{ name: 'select_near', args: { layer: first, other: ref(m[2]), distance_m: distance } }];
   }
 
+  const service = serviceCall(text, key);
+  if (service) return [service];
+
   // Imagery
   const imagery = /\b(sentinel|satellit\w*|satellite|landsat|ndvi|ndwi|luftbild\w*|imagery|vegetation(sindex)?)\b/.test(key);
   if (imagery) {
@@ -149,9 +157,41 @@ function clause(raw: string, previous: Call[]): Call[] | null {
   const load = loadCalls(text, previous);
   if (load) return load;
 
+  // Anything else from a canton: "Zeige die Gefahrenkarte vom Kanton Uri", "Lade die Nutzungsplanung im Kanton Schwyz"
+  if (/\b(kantons?|kt\.?|canton)\s/.test(key) && subject(text)) return [serviceArgs(text, key)];
+
   const go = /^(?:zoome?|gehe?|flieg|fliege|springe?|zeige?|go|fly|zoom|show|jump)(?:\s+(?:mir|me|auf|nach|zu|zur|zum|in|to|into|on))*\s+(.+)$/i.exec(text);
   if (go) return [{ name: 'zoom_to', args: { target: go[1]!.replace(/[.!?]+$/, '').replace(/^(?:die|der|das|den|the)\s+/i, '') } }];
   return null;
+}
+
+const BACKDROP = /\b(hintergrund\w*|background|basemap|grundkarte|basiskarte)\b/;
+const PICTURE = /\b(orthofotos?|orthophotos?|luftbild\w*|luftaufnahmen?|aerial (photos?|images?)|swissimage)\b/;
+const PLAN = /\b(basisplan|ortsplan|stadtplan|landeskarten?|ubersichtsplan)\b/;
+
+/** What a request for a geoservice is about, without the verb, the canton and the way to show it. */
+const subject = (text: string) => strip(withoutOwner(text)
+  .replace(new RegExp(`^(?:${LOAD}|nimm|nutze|verwende|setze|use|set)(?:\\s+|$)`, 'i'), '')
+  .replace(/\b(?:als|as)\s+(?:(?:eine?n?|an?|the|neue)\s+)?(?:hintergrund\S*|background(?: map)?|basemap|layer|ebene|daten|vektor\S*|data|vectors?|wfs|wms|wmts|geojson)(?=$|[\s.!?])/gi, ' ')
+  .replace(/\b(?:wfs|wmts?|wms|geodienste?|geoservices?|hinzu(?:fügen)?|kantonale[nrs]?|cantonal|hier|here|(?:im|aktuellen|in the) (?:karten)?(?:ausschnitt|map view|view))\b/gi, ' ')
+  .replace(/\s+/g, ' ').trim()).replace(/(?:^|\s+)(?:im|in|vom|von|des|der|für|of|for|from|a|an|eine?n?|the|der|die|das)$/i, '').trim();
+
+function serviceArgs(text: string, key: string): Call {
+  const owner = ownerIn(text);
+  const picture = PICTURE.test(key) || PLAN.test(key) || BACKDROP.test(key);
+  const data = /\b(wfs|als (daten|vektor\w*|geojson)|as (data|vectors?|geojson))\b/.test(key) || (!picture && !/\b(wmts?|wms|als (layer|bild|ebene|karte)|as an? (layer|image|map))\b/.test(key) && /^(lad|lade|hol|hole|load|get|fetch)\b/.test(key));
+  const as = data ? 'data' : BACKDROP.test(key) || (picture && !/\b(als|as an?) (layer|ebene)\b/.test(key)) ? 'background' : 'layer';
+  // "Orthofoto von Zürich" means the city, "vom Kanton Zürich" the canton.
+  const place = /\b(kanton|kt\.?|canton)/.test(key) && !AREA_HERE.test(key) && !AREA_DRAWN.test(key) ? null : placeIn(text);
+  const area = place && !/swisstopo|schweiz|switzerland|hintergrund|background/i.test(place) ? place : null;
+  return { name: 'add_geoservice', args: { query: subject(text) || (picture ? 'Hintergrundkarte' : ''), ...(owner ? { canton: ownerName(owner) } : {}), as, ...(area ? { area } : {}) } };
+}
+/** Maps that only a geoservice has. A plain "Luftbild" without a place in Switzerland stays a satellite image. */
+function serviceCall(text: string, key: string): Call | null {
+  if (/\bals (daten|vektor\w*)|as (data|vectors?)\b/.test(key) && ownerIn(text)) return serviceArgs(text, key);
+  const luftbild = /\bluftbild|\baerial/.test(key);
+  if (/\b(wfs|wmts?|wms|geodienste?|geoservices?|kantonale[nrs]?|cantonal)\b/.test(key) || PLAN.test(key) || (PICTURE.test(key) && (!luftbild || ownerIn(text)))) return serviceArgs(text, key);
+  return BACKDROP.test(key) && ownerIn(text) ? serviceArgs(text, key) : null;
 }
 
 const kindsWithPlace = (text: string) => kindsIn(text).length > 0 && placeIn(text) !== null;
@@ -169,9 +209,9 @@ function loadCalls(text: string, previous: Call[]): Call[] | null {
 
 /** Splits a request into actions. Returns null, and the clause it could not follow, when unsure. */
 export function parseCommand(text: string): { calls: Call[] } | { unclear: string } {
-  // Commas and full stops inside URLs and numbers must survive the split.
+  // Commas and full stops inside URLs, numbers and "St. Gallen" must survive the split.
   const keep: string[] = [];
-  const safe = text.trim().replace(/https?:\/\/\S+|\d+[.,]\d+/g, (m) => `\u0001${keep.push(m) - 1}\u0002`);
+  const safe = text.trim().replace(/https?:\/\/\S+|\d+[.,]\d+|\b(?:St|Kt)\.\s+(?=\p{L})/gu, (m) => `\u0001${keep.push(m) - 1}\u0002`);
   const back = (s: string) => s.replace(/\u0001(\d+)\u0002/g, (_, i: string) => keep[Number(i)]!);
   const pieces = safe.split(SPLIT).flatMap((x) => x.split(AND_VERB)).map((x) => back(x).trim()).filter(Boolean);
   // "Gebäude, Straßen und Wald in Bern" is one request with a list in it, so rejoin such pieces.

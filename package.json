@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "node tests/e2e/run.mjs",
-    "vendor": "node scripts/vendor.mjs"
+    "vendor": "node scripts/vendor.mjs",
+    "check:geoservices": "node --experimental-strip-types scripts/check-geoservices.mjs"
   },
   "dependencies": {
     "@deck.gl/aggregation-layers": "^10.0.0",
@@ -31,6 +32,8 @@
     "flatbush": "^4.10.0",
     "geotiff": "^3.0.5",
     "geotiff-geokeys-to-proj4": "^2026.12.12",
+    "hyparquet": "^1.35.3",
+    "hyparquet-compressors": "^1.1.5",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^1.96.0",
     "maplibre-gl": "^6.23.1",

@@ -4,7 +4,7 @@ import {
 } from '../geo/features.ts';
 import { CATEGORICAL } from '../geo/ramps.ts';
 import type {
-  BBox, Layer, RasterLayer, RasterSource, RasterStyle, VectorLayer, VectorStyle,
+  BBox, Layer, RasterLayer, RasterSource, RasterStyle, TileLayer, VectorLayer, VectorStyle,
 } from '../types.ts';
 
 interface LayerState {
@@ -40,12 +40,15 @@ function names(name: string, existing: Layer | undefined): { name: string; table
   };
 }
 
+export const isBackground = (l: Layer | undefined) => l?.kind === 'tiles' && l.background;
+
 function upsert(layer: Layer): void {
   set((s) => {
     const at = s.layers.findIndex((l) => l.id === layer.id);
     if (at < 0) {
       // An image goes above other images but beneath vector layers, which it would hide.
-      const image = layer.kind === 'raster' ? s.layers.findIndex((l) => l.kind === 'raster') : 0;
+      // The background map lies beneath them all.
+      const image = layer.kind === 'vector' ? 0 : isBackground(layer) ? -1 : s.layers.findIndex((l) => l.kind !== 'vector');
       return { layers: s.layers.toSpliced(image < 0 ? s.layers.length : image, 0, layer), selectedId: layer.id };
     }
     return { layers: s.layers.with(at, layer) };
@@ -120,6 +123,20 @@ export function addRaster(opts: {
   return layer;
 }
 
+/** Adds a map from a WMS or WMTS. A new background takes the place of the old one. */
+export function addTiles(opts: Pick<TileLayer, 'name' | 'source' | 'bbox' | 'background' | 'key' | 'attribution' | 'legend'>): TileLayer {
+  const same = get().layers.find((l) => l.kind === 'tiles' && l.key === opts.key);
+  for (const l of get().layers) if (l === same || (opts.background && isBackground(l))) removeLayer(l.id);
+  const layer: TileLayer = {
+    ...opts, kind: 'tiles', id: crypto.randomUUID(), ...names(opts.name, undefined), visible: true, opacity: 1, origin: 'service', version: 1,
+  };
+  upsert(layer);
+  return layer;
+}
+export function removeBackground(): void {
+  for (const l of get().layers) if (isBackground(l)) removeLayer(l.id);
+}
+
 export function patchLayer(id: string, patch: { visible?: boolean; opacity?: number }): void {
   set((s) => ({ layers: s.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) }));
 }
@@ -149,7 +166,7 @@ export function moveLayer(id: string, by: -1 | 1): void {
   set((s) => {
     const from = s.layers.findIndex((l) => l.id === id);
     const to = from + by;
-    if (from < 0 || to < 0 || to >= s.layers.length) return s;
+    if (from < 0 || to < 0 || to >= s.layers.length || isBackground(s.layers[from]) || isBackground(s.layers[to])) return s;
     const layers = [...s.layers];
     [layers[from], layers[to]] = [layers[to]!, layers[from]!];
     return { layers };

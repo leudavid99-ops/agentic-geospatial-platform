@@ -19,6 +19,7 @@ import { IconButton } from './ui.tsx';
 const EXAMPLES: { title: string; prompts: string[] }[] = [
   { title: 'Load data', prompts: ['Load all buildings in the map view', 'Load schools and parks in Zurich', 'Show the boundary of Bern'] },
   { title: 'Overlay and analyze', prompts: ['Load rivers and buildings here, buffer the rivers by 100 m and intersect the buildings with the buffer', 'Load restaurants and stations here, then show restaurants within 300 m of stations', 'How many schools are there here?'] },
+  { title: 'Maps from the cantons', prompts: ['Show the orthophoto of the canton of Zurich', 'Use the basemap of the canton of Ticino as background', 'Load the bus and train stops of the canton of Zurich as data'] },
   { title: 'Satellite images', prompts: ['Show a satellite image of the map view', 'Show NDVI for the map view'] },
   { title: 'Style the map', prompts: ['Color the buildings by height', 'Hide the rivers'] },
 ];

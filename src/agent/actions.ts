@@ -5,6 +5,11 @@ import { addRasterSource, zoomTo } from '../engine/bridge.ts';
 import { runCode } from '../engine/run.ts';
 import { fitBounds } from '../geo/mapController.ts';
 import { baseName, importData } from '../geo/importers.ts';
+import { addServiceData, addServiceMap, chooseBasemap } from '../geoservices/add.ts';
+import { findService } from '../geoservices/find.ts';
+import { ownerBox, ownerIn, ownerName } from '../geoservices/owners.ts';
+import { searchCatalog } from '../geoservices/catalog.ts';
+import type { ServiceType } from '../geoservices/types.ts';
 import { applyTool, formatArea, formatLength, solid, TOOLS, type ToolId } from '../geo/tools.ts';
 import { getLanguage, t } from '../i18n.ts';
 import { COMPOSITES, compose, compositeName, DATASETS, searchItems, type CompositeId } from '../stac/stac.ts';
@@ -14,7 +19,7 @@ import { useMap } from '../store/map.ts';
 import type { ConsoleEntry, Language, Layer, RampName, VectorLayer, VectorRenderer } from '../types.ts';
 import { loadOsm } from './osm.ts';
 import { fold, kindById, kindsIn, OSM_KINDS } from './osmKinds.ts';
-import { resolvePlace } from './places.ts';
+import { resolvePlace, viewPlace } from './places.ts';
 
 export interface StepUpdate {
   label?: string;
@@ -61,6 +66,9 @@ const AREA = {
 };
 const LAYER = { type: 'string', description: 'Exact name of a vector layer, or "drawn" for the shapes the user drew.' };
 
+const CANTON = { type: 'string', description: 'Swiss canton, such as "Zürich", or a publisher such as "swisstopo" or "Stadt Zürich"' };
+const CANTON_BOX = (owner: string) => (owner.startsWith('KT_') ? ownerBox(owner) : null);
+
 /** Finds a layer by name, by part of its name, or by the kind of data it holds. "" means the newest. */
 export function layerByText(text: string): Layer | undefined {
   const layers = allLayers();
@@ -97,6 +105,7 @@ const about = (l: VectorLayer) => ({
   layer: l.name, table: l.table, features: l.data.features.length, geometry: l.geometryTypes,
   fields: l.fields.map((f) => `${f.name}:${f.type}`).slice(0, 30),
 });
+const sentences = (...parts: string[]) => parts.filter(Boolean).map((p) => p.replace(/\.$/, '')).join('. ');
 const objects = (n: number) => (n === 1 ? t('1 object') : t('{n} objects', { n: num(n) }));
 
 /** Total length and area in words, for the shapes that have them. */
@@ -273,6 +282,73 @@ export const ACTIONS: Action[] = [
       };
     },
   },
+  {
+    name: 'find_geoservices',
+    description: 'Searches 44,000 official Swiss map layers (WMS, WMTS) and data layers (WFS) of the cantons, the Confederation and some cities. Topics are in German, French or Italian, such as "Nutzungsplanung", "Gefahrenkarte" or "forêt". Then load one with add_geoservice, using its exact title.',
+    properties: { query: { type: 'string', description: 'Topic only, without the canton' }, canton: CANTON, service: { type: 'string', enum: ['WMS', 'WMTS', 'WFS'] } },
+    required: ['query'],
+    label: (a) => t('Search the geoservices for {query}', { query: str(a.query) }),
+    async run(a) {
+      const owner = a.canton ? ownerIn(str(a.canton)) : null;
+      const { hits, total } = await searchCatalog({ query: str(a.query), owner, services: a.service ? [str(a.service) as ServiceType] : undefined, near: owner ? undefined : useMap.getState().view.center, limit: 25 });
+      if (!hits.length) throw new Error(t('No geoservice was found for "{query}".', { query: str(a.query) }));
+      return {
+        text: [t('{n} found', { n: num(total) }), ...hits.slice(0, 6).map((h) => `${h.title}, ${ownerName(h.owner)} (${h.service})`)].join('\n'),
+        data: { total, layers: hits.map((h) => ({ title: h.title, canton: ownerName(h.owner), service: h.service })) },
+      };
+    },
+  },
+  {
+    name: 'add_geoservice',
+    description: 'Adds a layer of a Swiss canton or of swisstopo, or from any WMS, WMTS or WFS address: as the background map, as a map image on top, or as data to analyze. Use "data" for buffers, overlays and SQL. Aerial photos and base maps are "background".',
+    properties: {
+      query: { type: 'string', description: 'Title or topic, such as "Orthofoto", "Basisplan" or "Nutzungsplanung", without the canton' }, canton: CANTON,
+      as: { type: 'string', enum: ['background', 'layer', 'data'] }, area: { ...AREA, description: `${AREA.description} Default: the whole canton for data.` },
+      url: { type: 'string', description: 'Address of a service, only if the user gave one' },
+    },
+    required: ['query', 'as'],
+    label: (a) => t('Load {kind}', { kind: [str(a.query) || t('geoservice'), str(a.canton)].filter(Boolean).join(', ') }),
+    async run(a, c) {
+      const owner = ownerIn(str(a.canton)) ?? null;
+      const wanted = a.as === 'data' || a.as === 'layer' ? a.as : 'background';
+      c.update({ detail: t('Searching the geoservices'), fraction: null });
+      const place = a.area ? await resolvePlace(str(a.area), c.signal) : null;
+      const { hits, as, note: found } = await findService({ query: str(a.query), owner, as: wanted, url: str(a.url) || undefined, near: useMap.getState().view.center });
+      let problem: unknown;
+      const down = new Set<string>();
+      for (const hit of hits) {
+        if (down.has(new URL(hit.url).host)) continue;
+        c.signal.throwIfAborted();
+        const title = [hit.title, hit.owner && ownerName(hit.owner)].filter(Boolean).join(', ');
+        c.update({ label: t('Load {kind}', { kind: title }), detail: new URL(hit.url).host, fraction: null });
+        const box = place ? (place.view ? null : place.bbox) : owner ? CANTON_BOX(owner) : null;
+        try {
+          if (as === 'data') {
+            if (box) fitBounds(box);
+            const area = place?.area ?? (owner || a.url ? null : viewPlace().area);
+            const { layer, note } = await addServiceData(hit, {
+              area, signal: c.signal,
+              onProgress: (n, total, name) => c.update({ detail: total ? t('{n} of {total}', { n: num(n), total: objects(total) }) : objects(n), fraction: total ? n / total : null, layer: name }),
+            });
+            c.update({ layer: layer.name });
+            const sum = totals(layer.data);
+            return { text: sentences(objects(sum.count), note, found), data: { ...about(layer), ...sum, source: hit.url, note: [note, found].filter(Boolean).join(' ') } };
+          }
+          const { layer, note } = await addServiceMap(hit, { background: as === 'background', target: box, signal: c.signal });
+          c.update({ layer: layer.name });
+          return {
+            text: sentences(`${as === 'background' ? t('Background map') : t('Map image')}, ${hit.service} ${new URL(hit.url).host}`, note, found),
+            data: { layer: layer.name, shown_as: as, service: hit.service, source: hit.url, note: [found, note].filter(Boolean).join(' ') },
+          };
+        } catch (e) {
+          c.signal.throwIfAborted();
+          problem ??= e;
+          down.add(new URL(hit.url).host);
+        }
+      }
+      throw problem;
+    },
+  },
   tool('buffer', 'buffer', {
     description: 'Draws a buffer around every feature. Overlapping buffers are merged into one area unless merge is false.',
     properties: { layer: LAYER, distance_m: { type: 'number', description: 'Metres' }, merge: { type: 'boolean' } }, required: ['layer', 'distance_m'],
@@ -391,8 +467,8 @@ export const ACTIONS: Action[] = [
         });
       }
       const ramp = a.ramp ? { ramp: str(a.ramp) as RampName } : {};
-      if (layer.kind === 'raster') {
-        if (a.ramp) patchRasterStyle(layer.id, ramp);
+      if (layer.kind !== 'vector') {
+        if (a.ramp && layer.kind === 'raster') patchRasterStyle(layer.id, ramp);
         return { text: t('Done'), data: { ok: true } };
       }
       const field = a.color_by ? fieldOf(layer, a.color_by) : null;
@@ -454,7 +530,7 @@ export const ACTIONS: Action[] = [
     async run(a) {
       const base = BASEMAPS.find((b) => b.id === a.basemap);
       if (!base) throw new Error(`Unknown basemap ${str(a.basemap)}`);
-      useMap.setState({ basemap: base.id as BasemapId });
+      chooseBasemap(base.id as BasemapId);
       return { text: t(base.label), data: { ok: true } };
     },
   },

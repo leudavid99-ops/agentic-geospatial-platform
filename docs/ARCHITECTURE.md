@@ -14,7 +14,7 @@ GeoAI Workbench is a static web app. Everything in the core path runs in the bro
 │                         │                                           │
 │              bridge (src/engine/bridge.ts)                          │
 │        ┌────────────────┼─────────────────┬──────────────┐          │
-│  Pyodide worker   DuckDB-WASM worker   Turf.js     cog:// protocol  │
+│  Pyodide worker   DuckDB-WASM worker   Turf.js     cog://, ows://   │
 │  geoai_map module spatial extension    (main)      geotiff.js       │
 └────────┬────────────────┬─────────────────┬──────────────┬──────────┘
          │                │                 │              │
@@ -29,6 +29,13 @@ GeoAI Workbench is a static web app. Everything in the core path runs in the bro
 3. `places.ts` turns "here", "the drawn area", a layer name or a place name into an area. `osm.ts` reads the OpenStreetMap vector tiles for it, from the centre outwards, and joins polygons that tiles cut apart.
 4. Long work is split into small steps (`toolSteps` in `geo/tools.ts`). `geo/pace.ts` decides when to let the browser draw and how often to refresh the growing layer, based on how long drawing takes on this computer.
 5. The layers from before the message are kept, so Undo can restore them.
+
+## How a geoservice becomes a layer
+
+1. `geoservices/catalog.ts` loads the weekly list of Swiss geoservices (Parquet, read with hyparquet) and searches it. `backgrounds.ts` holds the ready-made backgrounds, `ows.ts` reads the capabilities of any address.
+2. A WMS or WMTS becomes a layer of kind `tiles`. `geoservices/tiles.ts` answers the `ows://` protocol: it asks for the picture in web mercator if the service has it. Otherwise it fetches the picture or tiles in the Swiss grid and draws them into the map tile with an affine transform, one per tile, or 64 per tile far out where the projections bend.
+3. The background is a `tiles` layer with `background: true`. The layer store keeps one of them at the bottom.
+4. `geoservices/wfs.ts` pages through a WFS, as GeoJSON where offered and GML otherwise. It converts coordinates by their size, because services mix up axis order and projection. The result is a normal vector layer.
 
 ## Principles
 
@@ -50,7 +57,7 @@ geoai-workbench/
 ├── public/_headers           headers for Cloudflare Pages and Netlify
 ├── Dockerfile, nginx.conf    self-hosted frontend
 ├── docker-compose.yml        frontend, plus the sidecar under a profile
-├── scripts/vendor.mjs        optional: self-host the Pyodide and DuckDB files
+├── scripts/                  self-host the Pyodide and DuckDB files, check the geoservices
 ├── src/
 │   ├── main.tsx, App.tsx, index.css
 │   ├── types.ts, config.ts
@@ -63,6 +70,7 @@ geoai-workbench/
 │   │   ├── python/           worker, client, geoai_map.py
 │   │   └── sql/              DuckDB client, layer ↔ table sync
 │   ├── geo/                  COG protocol, importers, exporters, Turf tools, pacing
+│   ├── geoservices/          WMS, WMTS and WFS: catalogue, capabilities, tiles, features
 │   ├── stac/                 catalogs, search, URL signing
 │   ├── ai/                   OpenAI-compatible client, instructions and context for the model
 │   ├── samples/              the four templates and their data

@@ -179,7 +179,7 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     await page.getByRole('button', { name: /^Run/ }).click();
     await page.getByText('Running', { exact: true }).waitFor({ timeout: 60_000 });
     await page.waitForTimeout(500);
-    await page.getByRole('button', { name: 'Stop' }).click();
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await page.getByTestId('done').waitFor({ timeout: 8000 });
     await setCode(page, 'python', 'print(x + 1)');
     let r = await run(page);
@@ -198,7 +198,7 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     await page.getByTestId('engine-sql').and(page.locator('[data-status=running]')).waitFor({ timeout: 60_000 });
     await page.waitForTimeout(1500);
     const before = await page.getByTestId('done').count();
-    await page.getByRole('button', { name: 'Stop' }).click();
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await page.getByTestId('done').nth(before).waitFor({ timeout: 8000 });
     await setCode(page, 'sql', 'SELEC 1;');
     r = await run(page);
@@ -333,6 +333,67 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     assert((await layerNames(page)).at(-1).startsWith('NDVI'), 'an image belongs beneath vector layers');
     await page.waitForTimeout(4000);
     await shoot(page, 'places');
+  },
+
+  /** Services of cantons that answered when this was written. */
+  async geoservices({ page }) {
+    const basemap = page.getByLabel('Basemap');
+    const names = () => layerNames(page);
+    // A colored map must cover the middle of the screen, not the dark basemap.
+    const bright = async () => {
+      for (let i = 0; i < 60; i++) {
+        const light = await page.evaluate(() => {
+          const map = document.querySelector('.maplibregl-canvas');
+          const small = Object.assign(document.createElement('canvas'), { width: 20, height: 20 });
+          const ctx = small.getContext('2d');
+          ctx.drawImage(map, map.width * 0.3, map.height * 0.3, map.width * 0.4, map.height * 0.4, 0, 0, 20, 20);
+          const d = ctx.getImageData(0, 0, 20, 20).data;
+          return d.reduce((a, v, k) => a + (k % 4 === 3 ? 0 : v), 0) / 1200;
+        });
+        if (light > 60) return;
+        await page.waitForTimeout(500);
+      }
+      throw new Error('the background stayed empty');
+    };
+    let r = await ask(page, 'Zeige das Orthofoto vom Kanton Zürich');
+    assert.deepEqual(r.steps, ['done'], r.text);
+    assert.deepEqual(await names(), ['Orthofoto, Zürich']);
+    await bright();
+    await shoot(page, 'geo-orthophoto');
+
+    // WMTS in the Swiss grid. One background replaces another.
+    await basemap.selectOption('KT_SZ/Ortsplan farbig');
+    await has(page, 'Ortsplan farbig, Schwyz');
+    assert.equal((await names()).length, 1);
+    await bright();
+
+    // WFS as data, on top of the background, ready for analysis.
+    r = await ask(page, 'Lade die Haltestellen vom Kanton Zürich als Daten');
+    assert.match(r.text, /[23],\d{3} objects/);
+    assert.deepEqual(await names(), ['Haltestellen, Zürich', 'Ortsplan farbig, Schwyz']);
+    // GML only, from the panel.
+    await openPanel(page, 'Geoservices');
+    await page.getByLabel('Canton or publisher').selectOption('KT_SZ');
+    await page.getByLabel('Topic').fill('Haltestellen');
+    await page.getByLabel('Type').selectOption('WFS');
+    const row = page.getByTestId('services').locator('li', { hasText: 'Haltestellen' }).first();
+    await row.getByRole('button', { name: 'Load data in view' }).click({ timeout: 30_000 });
+    await has(page, 'Haltestellen, Schwyz');
+    await shoot(page, 'geo-panel');
+
+    // Any other service by address.
+    await page.getByLabel('Topic').fill('');
+    await page.getByLabel(/address of a WMS/).fill('https://geo.ur.ch/wms');
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to all services' }).waitFor({ timeout: 30_000 });
+    assert((await page.getByTestId('services').locator('li').count()) > 20);
+
+    await openPanel(page, 'Layers');
+    await basemap.selectOption('liberty');
+    for (let i = 0; i < 50 && (await names()).length > 2; i++) await page.waitForTimeout(100);
+    assert.deepEqual(await names(), ['Haltestellen, Schwyz', 'Haltestellen, Zürich']);
+    r = await ask(page, 'https://nothing.example/wms als Hintergrund');
+    assert.match(r.text, /nothing\.example did not answer/);
   },
 
   async german({ browser }) {

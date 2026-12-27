@@ -1,15 +1,17 @@
-import { FileCode2, Layers, Satellite, Shapes, X } from 'lucide-react';
+import { FileCode2, Layers, Map as MapIcon, Satellite, Shapes, X } from 'lucide-react';
 import { t } from '../i18n.ts';
 import { useLayers } from '../store/layers.ts';
 import { openPanel, useWorkspace, type PanelId } from '../store/workspace.ts';
 import { FilesPanel } from './FilesPanel.tsx';
 import { LayersPanel } from './LayersPanel.tsx';
+import { ServicesPanel } from './ServicesPanel.tsx';
 import { StacPanel } from './StacPanel.tsx';
 import { ToolsPanel } from './ToolsPanel.tsx';
 import { IconButton } from './ui.tsx';
 
 const TABS = [
   { id: 'layers', label: 'Layers', icon: Layers, panel: LayersPanel },
+  { id: 'services', label: 'Geoservices', icon: MapIcon, panel: ServicesPanel },
   { id: 'tools', label: 'Tools', icon: Shapes, panel: ToolsPanel },
   { id: 'imagery', label: 'Imagery', icon: Satellite, panel: StacPanel },
   { id: 'scripts', label: 'Scripts', icon: FileCode2, panel: FilesPanel },

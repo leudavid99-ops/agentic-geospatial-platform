@@ -21,6 +21,11 @@ export const DUCKDB_EXTENSIONS_URL: string | null = env.VITE_DUCKDB_EXTENSIONS_U
 
 export const DEFAULT_BACKEND_URL: string = env.VITE_BACKEND_URL ?? 'http://localhost:8000';
 
+/** The weekly list of Swiss geoservices by David Oesch, https://github.com/davidoesch/geoservice_harvester_poc */
+export const GEOSERVICES_URL: string = env.VITE_GEOSERVICES_URL
+  ? absolute(env.VITE_GEOSERVICES_URL)
+  : 'https://raw.githubusercontent.com/davidoesch/geoservice_harvester_poc/main/data/geoservices_CH.parquet';
+
 /** Rows shown in the console table. The map receives every row, up to MAX_MAP_FEATURES. */
 export const PREVIEW_ROWS = 500;
 export const MAX_MAP_FEATURES = 250_000;

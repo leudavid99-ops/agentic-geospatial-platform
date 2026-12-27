@@ -50,6 +50,7 @@ export function workspaceContext(): string {
   const { language, code } = useWorkspace.getState();
   const layers = allLayers().slice(0, 25).map((l) => {
     if (l.kind === 'raster') return `- "${l.name}" (raster, bands ${l.style.bands.join(', ')}, not a SQL table)`;
+    if (l.kind === 'tiles') return `- "${l.name}" (${l.background ? 'background map' : 'map image'} from a ${l.source.type.toUpperCase()}, not a SQL table)`;
     const fields = l.fields.slice(0, 40).map((f) => {
       const sample: unknown = l.data.features.find((x) => x.properties?.[f.name] != null)?.properties?.[f.name];
       return `${f.name} ${f.type}${sample == null ? '' : ` e.g. ${clip(JSON.stringify(sample), 40)}`}`;

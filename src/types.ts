@@ -32,7 +32,7 @@ interface LayerBase {
   opacity: number;
   bbox: BBox | null;
   /** Where the layer came from, shown in the inspector. */
-  origin: 'python' | 'sql' | 'file' | 'stac' | 'tool' | 'sample' | 'osm';
+  origin: 'python' | 'sql' | 'file' | 'stac' | 'tool' | 'sample' | 'osm' | 'service';
 }
 
 export interface VectorLayer extends LayerBase {
@@ -84,7 +84,32 @@ export interface RasterLayer extends LayerBase {
   version: number;
 }
 
-export type Layer = VectorLayer | RasterLayer;
+/** Tiles in one projection, as a WMTS describes them. */
+export interface TileGrid {
+  /** With {TileMatrix}, {TileRow} and {TileCol} left open. */
+  template: string;
+  crs: string;
+  /** From coarse to fine. */
+  levels: { id: string; resolution: number; origin: [x: number, y: number]; tile: [width: number, height: number]; count: [columns: number, rows: number] }[];
+}
+export type TileSource =
+  | { type: 'wms'; url: string; layer: string; crs: string }
+  | { type: 'wmts'; grid: TileGrid };
+
+/** A map from a WMS or WMTS, drawn by the server. */
+export interface TileLayer extends LayerBase {
+  kind: 'tiles';
+  source: TileSource;
+  /** Sits beneath everything else. There is one background at a time. */
+  background: boolean;
+  /** Identifies the service layer, so the same one is not added twice. */
+  key: string;
+  attribution: string;
+  legend: string | null;
+  version: number;
+}
+
+export type Layer = VectorLayer | RasterLayer | TileLayer;
 
 export type DrawMode = 'select' | 'point' | 'linestring' | 'polygon' | 'rectangle';
 export type DrawnFeature = Feature<Geometry, { mode?: string }>;

@@ -3,10 +3,15 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { BASEMAPS, type BasemapId } from '../config.ts';
+import { addServiceMap, chooseBasemap, layerKey } from '../geoservices/add.ts';
+import { backgroundId, BACKGROUNDS } from '../geoservices/backgrounds.ts';
+import { ownerBox, ownerName } from '../geoservices/owners.ts';
 import { clearDrawings, createMap, getMap, setDrawMode } from '../geo/mapController.ts';
 import { measure } from '../geo/tools.ts';
 import { t } from '../i18n.ts';
+import { isBackground, useLayers } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
+import { errorText, notify } from '../store/workspace.ts';
 import type { DrawMode } from '../types.ts';
 import { MapFrame } from './MapFrame.tsx';
 import { IconButton } from './ui.tsx';
@@ -48,12 +53,7 @@ export function MapPane() {
         <IconButton icon={Ruler} label={t('Measure distance')} active={measuring && drawMode === 'linestring'} onClick={() => setDrawMode('linestring', true)} />
         <IconButton icon={Trash2} label={t('Clear drawings')} disabled={!drawn.length} onClick={clearDrawings} />
       </div>
-      <select
-        aria-label={t('Basemap')} value={basemap} onChange={(e) => useMap.setState({ basemap: e.target.value as BasemapId })}
-        className="absolute top-8 right-3 z-10 h-8 rounded border border-line bg-shelf px-2 text-sm"
-      >
-        {BASEMAPS.map((b) => <option key={b.id} value={b.id}>{t(b.label)}</option>)}
-      </select>
+      <BasemapPicker basemap={basemap} />
       <div className="pointer-events-none absolute inset-x-0 top-8 z-10 flex justify-center px-24">
         {HINTS[drawMode] ? (
           <p className="rounded bg-shelf/95 px-3 py-1.5 text-center">{t(HINTS[drawMode])}</p>
@@ -65,6 +65,47 @@ export function MapPane() {
       </div>
       {created && <Readout />}
     </section>
+  );
+}
+
+const GROUPS = [...Map.groupBy(BACKGROUNDS, (b) => b.owner)];
+
+function BasemapPicker({ basemap }: { basemap: BasemapId }) {
+  const layer = useLayers((s) => s.layers.find(isBackground));
+  const [loading, setLoading] = useState<string | null>(null);
+  const abort = useRef<AbortController>(null);
+  const shown = layer?.kind === 'tiles' ? BACKGROUNDS.find((b) => layerKey(b) === layer.key) : undefined;
+  const pick = async (value: string) => {
+    abort.current?.abort();
+    setLoading(null);
+    const found = BACKGROUNDS.find((b) => backgroundId(b) === value);
+    if (!found) {
+      if (value !== 'service') chooseBasemap(value as BasemapId);
+      return;
+    }
+    const { signal } = (abort.current = new AbortController());
+    setLoading(value);
+    try {
+      const { note } = await addServiceMap({ ...found, bbox: ownerBox(found.owner) }, { background: true, signal });
+      if (note) notify(note);
+    } catch (e) {
+      if (!signal.aborted) notify(errorText(e), 'error');
+    }
+    if (!signal.aborted) setLoading(null);
+  };
+  return (
+    <select
+      aria-label={t('Basemap')} aria-busy={!!loading} value={loading ?? (shown ? backgroundId(shown) : layer ? 'service' : basemap)} onChange={(e) => void pick(e.target.value)}
+      className="absolute top-8 right-3 z-10 h-8 max-w-56 rounded border border-line bg-shelf px-2 text-sm"
+    >
+      {layer && !shown && <option value="service">{layer.name}</option>}
+      {BASEMAPS.map((b) => <option key={b.id} value={b.id}>{t(b.label)}</option>)}
+      {GROUPS.map(([owner, maps]) => (
+        <optgroup key={owner} label={owner === 'Bund' ? t('Switzerland (swisstopo)') : ownerName(owner)}>
+          {maps.map((b) => <option key={b.title} value={backgroundId(b)}>{b.title}{owner === 'Bund' ? '' : ` (${owner.slice(3)})`}</option>)}
+        </optgroup>
+      ))}
+    </select>
   );
 }
 

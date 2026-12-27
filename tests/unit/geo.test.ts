@@ -41,7 +41,7 @@ describe('projection', () => {
     expect(yToLat(latToY(47.3))).toBeCloseTo(47.3, 9);
     const [x, y] = transformer('EPSG:32632').forward(9, 0);
     expect([Math.round(x), Math.round(y)]).toEqual([500000, 0]);
-    expect(() => resolveCrs('EPSG:2056')).toThrow('proj4 string');
+    expect(() => resolveCrs('EPSG:27700')).toThrow('proj4 string');
   });
 });
 

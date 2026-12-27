@@ -11,6 +11,7 @@ import {
 } from 'terra-draw';
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
 import { BASEMAPS, DECK_POINT_THRESHOLD } from '../config.ts';
+import { featureInfo, serviceTile, TILE } from '../geoservices/tiles.ts';
 import { allLayers, findLayer, useLayers } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
 import { errorText, notify } from '../store/workspace.ts';
@@ -47,6 +48,14 @@ addProtocol('cog', async (params, abort) => {
   return { data };
 });
 
+// ows://<layer id>/<z>/<x>/<y>, for maps from a WMS or WMTS.
+addProtocol('ows', async (params, abort) => {
+  const [id, z, x, y] = params.url.slice('ows://'.length).split('/');
+  const layer = allLayers().find((l) => l.id === id);
+  if (layer?.kind !== 'tiles') throw new Error('Layer was removed');
+  return { data: await serviceTile(layer.source, Number(z), Number(x), Number(y), abort.signal) };
+});
+
 const ranges = new WeakMap<object, Promise<[number, number]>>();
 /** The display range of a raster layer, computed once per style. */
 export function rangeOf(layer: RasterLayer): Promise<[number, number]> {
@@ -69,7 +78,7 @@ function subLayers(layer: Layer): LayerSpecification[] {
   const source = PREFIX + layer.id;
   const visibility = layer.visible ? ('visible' as const) : ('none' as const);
   const id = (part: string) => `${source}:${part}`;
-  if (layer.kind === 'raster') {
+  if (layer.kind !== 'vector') {
     return [{
       id: id('raster'), type: 'raster', source, layout: { visibility },
       paint: { 'raster-opacity': layer.opacity, 'raster-fade-duration': 120 },
@@ -134,8 +143,10 @@ function sync(): void {
       for (const s of specs) if ('source' in s && s.source === sourceId && m.getLayer(s.id)) m.removeLayer(s.id);
       if (existing) m.removeSource(sourceId);
       m.addSource(sourceId, {
-        type: 'raster', tileSize: 256, maxzoom: 22,
-        tiles: [`cog://${layer.id}/${layer.version}/{z}/{x}/{y}`],
+        type: 'raster', maxzoom: 22,
+        ...(layer.kind === 'tiles'
+          ? { tileSize: TILE, tiles: [`ows://${layer.id}/{z}/{x}/{y}`], attribution: escapeHtml(layer.attribution) }
+          : { tileSize: 256, tiles: [`cog://${layer.id}/${layer.version}/{z}/{x}/{y}`] }),
         ...(layer.bbox ? { bounds: layer.bbox } : {}),
       });
       applied.set(sourceId, layer.version);
@@ -285,6 +296,10 @@ export function fitBounds(bbox: BBox): void {
   if (w === e && s === n) map.flyTo({ center: [w, s], zoom: Math.max(map.getZoom(), 13) });
   else map.fitBounds([[w, Math.max(s, -85)], [e, Math.min(n, 85)]], { padding: 48, duration: 700, maxZoom: 17 });
 }
+/** Waits until the camera has stopped. */
+export const settled = () => new Promise<void>((done) => (map?.isMoving() ? void map.once('moveend', () => done()) : done()));
+export const zoomMap = (zoom: number) => void map?.easeTo({ zoom });
+
 export function zoomToLayer(key: string): void {
   const layer = findLayer(key);
   if (!layer) throw new Error(`There is no layer called "${key}".`);
@@ -312,6 +327,8 @@ function startInspector(m: MapLibreMap): void {
     const layer = allLayers().find((l) => PREFIX + l.id === feature.source);
     return layer ? { layer, properties: Object.entries(feature.properties ?? {}) } : null;
   };
+  const covers = ({ bbox: b }: Layer, lng: number, lat: number) => !b || (lng >= b[0] && lng <= b[2] && lat >= b[1] && lat <= b[3]);
+  let asking: AbortController | undefined;
   let frame = 0;
   m.on('mousemove', (e) => {
     cancelAnimationFrame(frame);
@@ -335,11 +352,18 @@ function startInspector(m: MapLibreMap): void {
       return;
     }
     const { lng, lat } = e.lngLat;
-    const raster = allLayers().find(
-      (l): l is RasterLayer => l.kind === 'raster' && l.visible && !!l.bbox &&
-        lng >= l.bbox[0] && lng <= l.bbox[2] && lat >= l.bbox[1] && lat <= l.bbox[3],
-    );
-    if (!raster) return void pinned.remove();
+    const image = allLayers().find((l) => l.kind !== 'vector' && l.visible && covers(l, lng, lat) && (l.kind === 'raster' || (!l.background && l.source.type === 'wms')));
+    if (!image) return void pinned.remove();
+    asking?.abort();
+    if (image.kind === 'tiles') {
+      const { signal } = (asking = new AbortController());
+      const entries = await featureInfo(image, lng, lat, m.getZoom(), signal).catch(() => []);
+      if (signal.aborted) return;
+      if (entries.length) pinned.setLngLat(e.lngLat).setHTML(`<b>${escapeHtml(image.name)}</b>${rows(entries)}`).addTo(m);
+      else pinned.remove();
+      return;
+    }
+    const raster = image as RasterLayer;
     try {
       const values = (await valuesAt(await openRaster(raster.source), raster.style, lng, lat)).filter((v) => v !== null);
       if (values.length === 0) return void pinned.remove();

@@ -7,10 +7,10 @@ import { symbologyOf } from '../geo/symbology.ts';
 import { getLanguage, t } from '../i18n.ts';
 import { addSampleLayers } from '../samples/index.ts';
 import {
-  moveLayer, patchLayer, patchRasterStyle, patchVectorStyle, removeLayer, selectLayer, useLayers,
+  isBackground, moveLayer, patchLayer, patchRasterStyle, patchVectorStyle, removeLayer, selectLayer, useLayers,
 } from '../store/layers.ts';
 import { errorText, notify, useWorkspace } from '../store/workspace.ts';
-import type { Layer, RampName, RasterLayer, VectorLayer, VectorRenderer } from '../types.ts';
+import type { Layer, RampName, RasterLayer, TileLayer, VectorLayer, VectorRenderer } from '../types.ts';
 import { IconButton } from './ui.tsx';
 
 const RAMP_NAMES = Object.keys(RAMPS) as RampName[];
@@ -35,7 +35,7 @@ export function LayersPanel() {
     );
   }
   return (
-    <ul>{layers.map((l, i) => <LayerRow key={l.id} layer={l} open={l.id === selectedId} first={i === 0} last={i === layers.length - 1} />)}</ul>
+    <ul>{layers.map((l, i) => <LayerRow key={l.id} layer={l} open={l.id === selectedId} first={i === 0} last={i === layers.length - 1 || isBackground(layers[i + 1])} />)}</ul>
   );
 }
 
@@ -43,6 +43,7 @@ function swatch(layer: Layer): string {
   if (layer.kind === 'raster') {
     return layer.style.mode === 'rgb' ? 'linear-gradient(135deg,#c26b5c,#7fae7a 50%,#5b8fc0)' : rampCss(layer.style.ramp);
   }
+  if (layer.kind === 'tiles') return 'repeating-linear-gradient(45deg,#6fb7c9 0 3px,#e6c477 3px 6px)';
   const s = symbologyOf(layer);
   if (layer.style.renderer !== 'standard' || s.type === 'numeric') return rampCss(layer.style.ramp);
   if (s.type === 'category') return `linear-gradient(90deg, ${s.entries.slice(0, 4).map((e, i, a) => `${e.color} ${(i / a.length) * 100}% ${((i + 1) / a.length) * 100}%`).join(', ') || `${s.other}, ${s.other}`})`;
@@ -71,10 +72,10 @@ function LayerRow({ layer, open, first, last }: { layer: Layer; open: boolean; f
               <span className="label">{t('Opacity')}, {Math.round(layer.opacity * 100)}%</span>
               <input type="range" min={0} max={1} step={0.05} value={layer.opacity} onChange={(e) => patchLayer(layer.id, { opacity: Number(e.target.value) })} />
             </label>
-            <IconButton icon={ChevronUp} label={t('Move up')} disabled={first} onClick={() => moveLayer(layer.id, -1)} />
+            <IconButton icon={ChevronUp} label={t('Move up')} disabled={first || isBackground(layer)} onClick={() => moveLayer(layer.id, -1)} />
             <IconButton icon={ChevronDown} label={t('Move down')} disabled={last} onClick={() => moveLayer(layer.id, 1)} />
           </div>
-          {layer.kind === 'vector' ? <VectorOptions layer={layer} /> : <RasterOptions layer={layer} />}
+          {layer.kind === 'vector' ? <VectorOptions layer={layer} /> : layer.kind === 'raster' ? <RasterOptions layer={layer} /> : <TileOptions key={layer.id} layer={layer} />}
         </div>
       )}
     </li>
@@ -150,6 +151,23 @@ function VectorOptions({ layer }: { layer: VectorLayer }) {
           <span className="label">{t('Fill')}</span>
           <input type="range" min={0} max={1} step={0.05} value={style.fillOpacity} onChange={(e) => set({ fillOpacity: Number(e.target.value) })} />
         </label>
+      )}
+    </>
+  );
+}
+
+function TileOptions({ layer }: { layer: TileLayer }) {
+  const [legend, setLegend] = useState(layer.legend);
+  return (
+    <>
+      <p className="text-xs text-soft">
+        {layer.background ? t('Background map') : t('Map image')}, {layer.source.type.toUpperCase()}. {layer.attribution}.{' '}
+        {!layer.background && layer.source.type === 'wms' && t('Click the map to read values.')}
+      </p>
+      {legend && (
+        <div className="max-h-72 overflow-auto rounded bg-white p-2">
+          <img src={legend} alt={t('Legend')} className="max-w-none" onError={() => setLegend(null)} />
+        </div>
       )}
     </>
   );
