@@ -9,7 +9,7 @@ import { addServiceData, addServiceMap, chooseBasemap, layerKey, NothingHere } f
 import { findService, type Hit, type Match, type Use } from '../geoservices/find.ts';
 import { ownerBox, ownerIn, ownerName } from '../geoservices/owners.ts';
 import { loadCatalog, searchCatalog } from '../geoservices/catalog.ts';
-import type { ServiceType } from '../geoservices/types.ts';
+import { serviceName, type ServiceType } from '../geoservices/types.ts';
 import { applyTool, formatArea, formatLength, solid, TOOLS, type ToolId } from '../geo/tools.ts';
 import { areaOf, lengthOf } from '../geo/planar.ts';
 import { selectedFrom } from '../geo/provenance.ts';
@@ -311,14 +311,14 @@ export const ACTIONS: Action[] = [
       const { hits, total } = await searchCatalog({ query: str(a.query), owner, services: a.service ? [str(a.service) as ServiceType] : undefined, near: owner ? undefined : useMap.getState().view.center, limit: 25 });
       if (!hits.length) throw new Error(t('No geoservice was found for "{query}".', { query: str(a.query) }));
       return {
-        text: [t('{n} found', { n: num(total) }), ...hits.slice(0, 6).map((h) => `${h.title}, ${ownerName(h.owner)} (${h.service})`)].join('\n'),
+        text: [t('{n} found', { n: num(total) }), ...hits.slice(0, 6).map((h) => `${h.title}, ${ownerName(h.owner)} (${serviceName(h)})`)].join('\n'),
         data: { total, layers: hits.map((h) => ({ title: h.title, canton: ownerName(h.owner), service: h.service })) },
       };
     },
   },
   {
     name: 'add_geoservice',
-    description: 'Adds a layer of a Swiss canton or of swisstopo, or from any WMS, WMTS or WFS address: as the background map, as a map image on top, or as data to analyze. Use "data" for buffers, overlays and SQL. Aerial photos and base maps are "background".',
+    description: 'Adds a layer of a Swiss canton or of swisstopo, or from any WMS, WMTS, WFS or OGC API Features address: as the background map, as a map image on top, or as data to analyze. Use "data" for buffers, overlays and SQL. Aerial photos and base maps are "background".',
     properties: {
       query: { type: 'string', description: 'Title or topic, such as "Orthofoto", "Basisplan" or "Nutzungsplanung", without the canton' }, canton: CANTON,
       as: { type: 'string', enum: ['background', 'layer', 'data'] }, area: { ...AREA, description: `${AREA.description} Default: the whole canton for data.` },
@@ -345,7 +345,7 @@ export const ACTIONS: Action[] = [
       const owner = named ?? (!a.url && (place || view.zoom >= 8) ? await cantonAt(middle, c.signal) : null);
       const exact = str(a.exact);
       const match: Match = exact
-        ? { hits: (await loadCatalog()).filter((l) => layerKey(l) === exact).slice(0, 1).map((layer) => ({ layer, as: wanted })), sure: true, note: '' }
+        ? { hits: (await loadCatalog(named)).filter((l) => layerKey(l) === exact).slice(0, 1).map((layer) => ({ layer, as: wanted })), sure: true, note: '' }
         : await findService({ query, owner, as: wanted, url: str(a.url) || undefined, near: middle });
       const choice = ({ layer: l, as }: Hit): Choice => ({
         label: `${l.title}${l.owner ? `, ${ownerName(l.owner)}` : ''} (${as === 'data' ? t('data') : t('map')})`,

@@ -537,6 +537,41 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     assert.match(r.text, /nothing\.example did not answer/);
   },
 
+  /** The new service of Basel-Stadt, with the answers of a QGIS Server, because the real one refuses some networks. */
+  async ogcapi({ page }) {
+    const root = 'https://api.geo.bs.ch/ogc/v1/wfs3';
+    const square = (i) => { const [x, y] = [7.58 + (i % 40) / 1000, 47.55 + Math.floor(i / 40) / 1000]; return [[x, y], [x + 0.000512, y], [x + 0.000512, y + 0.000512], [x, y]].map((p) => p.map((v) => Number(v.toFixed(6)))); };
+    let down = false;
+    await page.route(`${root}/**`, (route) => {
+      if (down) return route.abort();
+      const u = new URL(route.request().url());
+      const send = (json) => route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } });
+      if (u.pathname.endsWith('/collections')) {
+        return send({ collections: ['Statische Waldgrenzen', 'Testfl\u00e4chen'].map((title) => ({ id: title, title, description: '', crs: ['http://www.opengis.net/def/crs/OGC/1.3/CRS84'], extent: { spatial: { bbox: [[7.55, 47.51, 7.7, 47.61]] } } })) });
+      }
+      const [limit, offset] = [Math.min(100, Number(u.searchParams.get('limit'))), Number(u.searchParams.get('offset') ?? 0)];
+      const features = Array.from({ length: Math.max(0, Math.min(limit, 250 - offset)) }, (_, k) => ({ type: 'Feature', id: String(offset + k), properties: { nr: offset + k }, geometry: { type: 'Polygon', coordinates: [square(offset + k)] } }));
+      return send({ type: 'FeatureCollection', features, numberMatched: 250, links: offset + limit < 250 ? [{ rel: 'next', href: `http://inner/wfs3/items?offset=${offset + limit}&limit=${limit}` }] : [] });
+    });
+    let r = await ask(page, 'Lade die statischen Waldgrenzen vom Kanton Basel-Stadt');
+    assert.deepEqual(r.steps, ['done'], r.text);
+    assert.match(r.text, /250 objects\. The service rounds the coordinates to about 10 cm/);
+    assert.match(r.text, /Official, unchanged\s/);
+    assert.deepEqual(await layerNames(page), ['Statische Waldgrenzen, Basel-Stadt']);
+    await openPanel(page, 'Geoservices');
+    await page.getByLabel(/address of a WMS/).fill(`${root}/`);
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+    await page.getByTestId('services').locator('li', { hasText: 'Testflächen' }).getByRole('button', { name: 'Load data in view' }).click();
+    await has(page, 'Testflächen, Basel-Stadt');
+
+    // Without the service, the search says what is missing.
+    down = true;
+    await page.reload();
+    await page.getByLabel('Message').waitFor();
+    r = await ask(page, 'Lade die Testflächenkartierung vom Kanton Basel-Stadt');
+    assert.match(r.text, /api\.geo\.bs\.ch did not answer/);
+  },
+
   async german({ browser }) {
     const context = await browser.newContext({ locale: 'de-DE', viewport: { width: 1500, height: 900 }, deviceScaleFactor: 2 });
     const page = await context.newPage();

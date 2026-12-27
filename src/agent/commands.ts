@@ -169,6 +169,8 @@ function exportCall(raw: string, previous: Call[]): Call[] | null {
   return [...(fetched ?? []), { name: 'export_layer', args: { layer: fetched ? '' : layer, format: format?.[1] ?? 'gpkg', ...(crs ? { crs } : {}) } }];
 }
 
+const SERVICE_ADDRESS = /wmts|wms|wfs|getcapabilities|ogcapi|\/ogc\/|\/collections(?=\/|\?|$)/i;
+
 function clause(raw: string, previous: Call[]): Call[] | null {
   const saved = exportCall(raw, previous);
   if (saved) return saved;
@@ -177,9 +179,9 @@ function clause(raw: string, previous: Call[]): Call[] | null {
   if (!key) return [];
 
   const url = /https?:\/\/\S+/i.exec(text)?.[0]?.replace(/[),.;]+$/, '');
-  if (url && /wmts|wms|wfs|getcapabilities/i.test(url)) {
+  if (url && SERVICE_ADDRESS.test(url)) {
     const query = subject(text.replace(url, ' '));
-    return [{ name: 'add_geoservice', args: { url, query, as: /wfs/i.test(url) ? 'data' : BACKDROP.test(key) ? 'background' : 'layer' } }];
+    return [{ name: 'add_geoservice', args: { url, query, as: /wfs|ogc|\/collections/i.test(url) && !/wmts?|wms/i.test(url) ? 'data' : BACKDROP.test(key) ? 'background' : 'layer' } }];
   }
   if (url) return [{ name: 'load_url', args: { url } }];
 

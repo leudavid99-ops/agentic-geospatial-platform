@@ -1,6 +1,7 @@
 import { fold } from '../agent/osmKinds.ts';
 import { t } from '../i18n.ts';
-import { backgroundFor, searchCatalog } from './catalog.ts';
+import { backgroundFor, missingService, searchCatalog } from './catalog.ts';
+import { collectionIn } from './ogcapi.ts';
 import { listLayers } from './ows.ts';
 import { cantonOfCity } from './owners.ts';
 import type { ServiceLayer, ServiceType } from './types.ts';
@@ -41,6 +42,7 @@ export async function findService({ query, owner, as, url, near }: {
     }
   }
   if (sure.length) return { hits: [...sure, ...parts], sure: true, note: '' };
+  const note = as === 'data' ? missingService(owner) : '';
   guesses.unshift(...parts);
   if (!owner || guesses.length < 3) {
     const found = await searchCatalog({ query, services: as === 'data' ? undefined : MAPS, near, limit: 12 });
@@ -48,7 +50,7 @@ export async function findService({ query, owner, as, url, near }: {
     if (found.sure && !owner) return { hits, sure: true, note: '' };
     guesses.push(...hits);
   }
-  return { hits: guesses, sure: false, note: '' };
+  return { hits: guesses, sure: false, note };
 }
 
 /** True for "Zonenplan, Altendorf, Grundnutzung", "Zonenplan, Arth, Grundnutzung" and so on. */
@@ -82,7 +84,7 @@ async function fromAddress(url: string, query: string, as: Use): Promise<Match> 
   const layers = await listLayers(url);
   const key = fold(query).trim();
   const inUrl = /[?&](?:layers?|typenames?)=([^&]+)/i.exec(url)?.[1];
-  const name = inUrl && decodeURIComponent(inUrl);
+  const name = inUrl ? decodeURIComponent(inUrl) : collectionIn(url);
   const chosen = layers.find((l) => l.name === name || l.name === query || (key && fold(l.title) === key))
     ?? (key ? layers.find((l) => fold(`${l.title} ${l.name}`).includes(key)) : undefined) ?? (layers.length === 1 ? layers[0] : undefined);
   const hit = (layer: ServiceLayer): Hit => ({ layer, as: layer.service === 'WFS' ? 'data' : as === 'data' ? 'layer' : as });

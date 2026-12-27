@@ -4,6 +4,7 @@ import { t } from '../i18n.ts';
 import type { BBox, Metadata } from '../types.ts';
 import { BACKGROUNDS } from './backgrounds.ts';
 import { publishedMetadata } from './metadata.ts';
+import { listCollections, LIVE } from './ogcapi.ts';
 import type { ServiceLayer, ServiceType } from './types.ts';
 
 interface Entry extends ServiceLayer {
@@ -14,13 +15,42 @@ interface Entry extends ServiceLayer {
 }
 let loading: Promise<Entry[]> | null = null;
 
+interface Asked { at: number; state: 'open' | 'here' | 'failed'; done: Promise<unknown> }
+const asked = new Map<string, Asked>();
+
+function askLive(entries: Entry[]): Asked[] {
+  return LIVE.map(({ root }) => {
+    const before = asked.get(root);
+    // A service that did not answer is asked again after a while.
+    if (before && (before.state !== 'failed' || Date.now() - before.at < 120_000)) return before;
+    const now: Asked = { at: Date.now(), state: 'open', done: Promise.resolve() };
+    now.done = listCollections(root).then((layers) => {
+      entries.push(...layers.map((l) => ({ ...l, title_: words(l.title), name_: words(l.name), text: '' })));
+      vocabulary = null;
+      now.state = 'here';
+    }).catch(() => { now.state = 'failed'; });
+    asked.set(root, now);
+    return now;
+  });
+}
+/** Says so when a publisher's own service did not answer, because its datasets are then missing from the search. */
+export function missingService(owner: string | null | undefined): string {
+  const live = LIVE.find((l) => l.owner === owner);
+  return live && asked.get(live.root)?.state !== 'here' ? t('{host} did not answer, so datasets that are only there are missing.', { host: new URL(live.root).host }) : '';
+}
+
 /** Every layer of the public Swiss geoservices, from a list that is harvested every week. About 3 MB, loaded once. */
-export function loadCatalog(): Promise<Entry[]> {
+export async function loadCatalog(owner?: string | null): Promise<Entry[]> {
   loading ??= read().catch((e: unknown) => {
     loading = null;
     throw new Error(t('The list of geoservices could not be loaded. Check your connection, or enter the address of a service.'), { cause: e });
   });
-  return loading;
+  const entries = await loading;
+  const live = askLive(entries);
+  // Whoever searches in one canton waits for its service, others only a moment.
+  const wait = LIVE.some((l) => l.owner === owner) ? 12_000 : owner ? 0 : 2500;
+  await Promise.race([Promise.all(live.map((l) => l.done)), new Promise((done) => setTimeout(done, wait))]);
+  return entries;
 }
 
 async function read(): Promise<Entry[]> {
@@ -142,7 +172,7 @@ export interface Found {
 }
 
 export async function searchCatalog(search: Search): Promise<Found> {
-  const all = await loadCatalog();
+  const all = await loadCatalog(search.owner);
   const terms = termsOf(search.query);
   const strict = rank(all, terms, search, 'title');
   if (strict.length || !terms.length) return result(strict, search, true);
@@ -207,6 +237,8 @@ function rank(all: Entry[], terms: Term[], { owner, services, near, typing }: Se
     // The more of the title was asked for, the better.
     if (terms.length) score += (4 * title.filter((w) => terms.some((_, i) => level(i, w) > 0.5)).length) / title.length;
     if (e.service === 'WMTS') score += 0.5;
+    // Datasets that moved to the new service are gone from the old one.
+    if (e.api) score += 1;
     // Labels, planned states and single municipalities are rarely what a general request means.
     if (/\b(beschriftung|verfugbarkeit|projektiert|geplant|laufende anderung|perimeter|historisch|archiv)/.test(e.title_) && !terms.some((x) => /beschriftung|projektiert|geplant|histor|perimeter/.test(x.own[0]!))) score -= 3;
     if (owner && /\b(gemeinde|commune|comune)\b/.test(e.title_) && !terms.some((x) => /^(gemeinde|commune|comune)/.test(x.own[0]!))) score -= 3;

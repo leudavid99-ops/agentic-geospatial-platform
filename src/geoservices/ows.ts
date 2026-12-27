@@ -1,6 +1,7 @@
 import { t } from '../i18n.ts';
 import type { BBox, TileGrid } from '../types.ts';
 import { publishedMetadata } from './metadata.ts';
+import { apiRoot, listCollections } from './ogcapi.ts';
 import type { ServiceLayer, ServiceType } from './types.ts';
 
 /** Reading what a WMS, WMTS or WFS offers. */
@@ -15,19 +16,23 @@ export function serviceUrl(base: string, params: Record<string, string | number>
   return u.href;
 }
 
+export class HttpError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
 /** fetch() with an explanation when the browser gives none. */
-export async function fetchService(url: string, signal?: AbortSignal, seconds = 25): Promise<Response> {
+export async function fetchService(url: string, signal?: AbortSignal, seconds = 25, accept?: string): Promise<Response> {
   const timeout = AbortSignal.timeout(seconds * 1000);
   const host = new URL(url).host;
   let r: Response;
   try {
-    r = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    r = await fetch(url, { ...(accept ? { headers: { Accept: accept } } : {}), signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   } catch (e) {
     signal?.throwIfAborted();
     if (timeout.aborted) throw new Error(t('{host} took too long to answer.', { host }), { cause: e });
     throw new Error(t('{host} did not answer, or it does not allow access from a browser.', { host }), { cause: e });
   }
-  if (!r.ok) throw new Error(t('{host} answered with error {status}.', { host, status: r.status }));
+  if (!r.ok) throw new HttpError(t('{host} answered with error {status}.', { host, status: r.status }), r.status);
   return r;
 }
 
@@ -78,6 +83,8 @@ const linkIn = (node: Element | undefined) =>
 
 /** Everything a service offers, for an address the user entered. */
 export async function listLayers(url: string): Promise<ServiceLayer[]> {
+  const root = apiRoot(url);
+  if (root) return listCollections(root);
   const guess = serviceTypeOf(url);
   let problem: unknown;
   for (const service of guess ? [guess] : (['WMS', 'WMTS', 'WFS'] as const)) {
@@ -102,7 +109,10 @@ export async function listLayers(url: string): Promise<ServiceLayer[]> {
       problem ??= e;
     }
   }
-  throw problem instanceof Error ? problem : new Error(t('This address is not a WMS, WMTS or WFS.'));
+  // The address says nothing about its kind, so it may be the newer one.
+  const found = guess ? [] : await listCollections(url.replace(/[?#].*$|\/$/g, '')).catch(() => []);
+  if (found.length) return found;
+  throw problem instanceof Error ? problem : new Error(t('This address is not a WMS, WMTS, WFS or OGC API.'));
 }
 
 /** Projections the app can draw, best first. */

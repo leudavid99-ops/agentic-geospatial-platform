@@ -1,5 +1,5 @@
 /**
- * Asks every ready-made background map for its capabilities, the way a browser would, and says whether the app can use it.
+ * Asks every ready-made background map for its capabilities, and the new data service of Basel-Stadt for its datasets, the way a browser would, and says whether the app can use it.
  * Some cantons refuse addresses outside Switzerland or in data centers, so run it on your own computer: npm run check:geoservices
  */
 import { BACKGROUNDS } from '../src/geoservices/backgrounds.ts';
@@ -23,4 +23,21 @@ const results = await Promise.all([...services].map(async ([address, maps]) => {
   }
   return { publisher: maps[0].owner.replace('KT_', ''), maps: maps.map((m) => m.title).join(', '), host: url.host, result };
 }));
+// Must be the address in LIVE, src/geoservices/ogcapi.ts.
+const root = 'https://api.geo.bs.ch/ogc/v1/wfs3';
+const json = async (path) => {
+  const r = await fetch(root + path, { headers: { Origin: 'http://localhost:5173', Accept: 'application/geo+json, application/json' }, signal: AbortSignal.timeout(30_000) });
+  if (!r.ok) throw new Error(`error ${r.status}`);
+  if (!['*', 'http://localhost:5173'].includes(r.headers.get('access-control-allow-origin') ?? '')) throw new Error('blocks browsers (no CORS header)');
+  return r.json();
+};
+let data;
+try {
+  const { collections } = await json('/collections');
+  const page = await json(`/collections/${encodeURIComponent(collections[0].id)}/items?limit=5000`);
+  data = `ok, ${collections.length} datasets, "${collections[0].title}" has ${page.numberMatched} objects`;
+} catch (e) {
+  data = e.cause ? `no answer (${e.cause.code ?? e.name})` : e.message;
+}
+results.push({ publisher: 'BS', maps: 'Datasets (OGC API Features)', host: 'api.geo.bs.ch', result: data });
 console.table(results.sort((a, b) => a.publisher.localeCompare(b.publisher)));

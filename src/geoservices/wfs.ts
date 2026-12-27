@@ -14,14 +14,52 @@ const MAX_FEATURES = 150_000;
 const MAX_POINTS = 2_000_000;
 const PAGE = 2000;
 
-interface Job {
+export interface Job {
   signal: AbortSignal;
   /** Every feature so far, and the total if the service knows it. */
   onPart: (features: Feature[], total: number | null) => void;
 }
 
+export interface Loaded { features: Feature[]; note: string; /** Some of the objects are missing. */ partial: boolean }
+
+/** True once more objects would be too many. */
+export const stopped = (received: number, points: number, total: number | null = null) => points > MAX_POINTS || (received >= MAX_FEATURES && (total === null || total > received));
+export const stoppedNote = (n: number, total: number | null) =>
+  t('Stopped at {n} of {total} objects. Choose a smaller area for the rest.', { n: n.toLocaleString(getLanguage()), total: total?.toLocaleString(getLanguage()) ?? '?' });
+
+/** Collects the objects that touch an area, with their coordinates turned into longitude and latitude. */
+export function collector(area: Area | null, place: Transform, signal: AbortSignal) {
+  const pace = new Pace();
+  const inside = area && areaTest(area);
+  const features: Feature[] = [];
+  let [points, missing] = [0, 0];
+  return {
+    features,
+    points: () => points,
+    /** Objects without a shape. */
+    missing: () => missing,
+    async take(raw: Feature[], redraw?: () => void) {
+      for (const f of raw) {
+        if (!f.geometry) {
+          missing++;
+          continue;
+        }
+        if (points > MAX_POINTS) break;
+        const g = { ...f, type: 'Feature' as const, properties: plain(f.properties), geometry: moved(f.geometry, place) };
+        if (!inside || inside(g)) {
+          features.push(g);
+          eachPosition(g.geometry, () => points++);
+        }
+        await pace.breathe();
+        signal.throwIfAborted();
+      }
+      if (redraw) pace.redraw(redraw);
+    },
+  };
+}
+
 /** Loads the features of a WFS layer in longitude and latitude, page by page. */
-export async function loadWfs(layer: ServiceLayer, area: Area | null, { signal, onPart }: Job): Promise<{ features: Feature[]; note: string }> {
+export async function loadWfs(layer: ServiceLayer, area: Area | null, { signal, onPart }: Job): Promise<Loaded> {
   const doc = await capabilities(layer.url, 'WFS');
   const type = all(doc, 'FeatureType').find((n) => {
     const name = child(n, 'Name')?.textContent.trim();
@@ -49,7 +87,7 @@ export async function loadWfs(layer: ServiceLayer, area: Area | null, { signal, 
   } catch {
     signal.throwIfAborted();
   }
-  if (total === 0) return { features: [], note: '' };
+  if (total === 0) return { features: [], note: '', partial: false };
 
   const place = reader(code, /^urn|^http/i.test(crs), layer.bbox);
   const page = async (start: number, count: number | null) => {
@@ -60,44 +98,27 @@ export async function loadWfs(layer: ServiceLayer, area: Area | null, { signal, 
     return /^\s*\{/.test(text) ? ((JSON.parse(text) as { features?: Feature[] }).features ?? []) : readGml(parseXml(text), child(type, 'Name')!.textContent.trim());
   };
 
-  const pace = new Pace();
-  const inside = area && areaTest(area);
-  let features: Feature[] = [];
+  let { take, features, points } = collector(area, place, signal);
   let received = 0;
   let first = '';
-  let points = 0;
-  const take = async (raw: Feature[]) => {
-    for (const f of raw) {
-      if (!f.geometry) continue;
-      if (points > MAX_POINTS) return;
-      const g = { ...f, type: 'Feature' as const, properties: plain(f.properties), geometry: moved(f.geometry, place) };
-      if (!inside || inside(g)) {
-        features.push(g);
-        eachPosition(g.geometry, () => points++);
-      }
-      await pace.breathe();
-      signal.throwIfAborted();
-    }
-  };
   for (;;) {
     let raw = await page(received, PAGE);
     const mark = raw.length ? JSON.stringify([raw[0]!.id, raw[0]!.properties, raw[0]!.geometry]) : '';
     if (received && mark === first) {
       // The service ignores the start of the page, so take everything at once.
       raw = await page(0, null);
-      features = [];
+      ({ take, features, points } = collector(area, place, signal));
       await take(raw);
       break;
     }
     first ||= mark;
     if (!raw.length) break;
     received += raw.length;
-    await take(raw);
-    pace.redraw(() => onPart(features, total));
-    if ((total !== null && received >= total) || (total === null && raw.length < 100) || received >= MAX_FEATURES || points > MAX_POINTS) break;
+    await take(raw, () => onPart(features, total));
+    if ((total !== null && received >= total) || (total === null && raw.length < 100) || stopped(received, points())) break;
   }
-  const more = points > MAX_POINTS || (received >= MAX_FEATURES && (total === null || total > received));
-  return { features, note: more ? t('Stopped at {n} of {total} objects. Choose a smaller area for the rest.', { n: features.length.toLocaleString(getLanguage()), total: total?.toLocaleString(getLanguage()) ?? '?' }) : '' };
+  const partial = stopped(received, points(), total);
+  return { features, note: partial ? stoppedNote(features.length, total) : '', partial };
 }
 
 function known(crs: string): boolean {
