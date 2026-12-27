@@ -1,0 +1,349 @@
+/**
+ * Browser tests against the real services. Build first: npm run build && npm run test:e2e
+ * Pass names to run some of them: npm run test:e2e -- imports copilot
+ */
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { clear, layerNames, open, run, sample, serve, setCode, URL_ } from './harness.mjs';
+
+const fixture = (name) => new URL(`../fixtures/${name}`, import.meta.url).pathname;
+const has = async (page, name) => {
+  for (let i = 0; i < 50 && !(await layerNames(page)).includes(name); i++) await page.waitForTimeout(200);
+  const names = await layerNames(page);
+  assert(names.includes(name), `layer "${name}" missing from ${names}`);
+};
+const pick = (page, label) => page.getByRole('button', { name: label, exact: true }).click();
+/** Clicks at a fraction of the map canvas. */
+const clickMap = async (page, x, y) => {
+  const b = await page.locator('.maplibregl-canvas').first().boundingBox();
+  await page.mouse.move(b.x + b.width * x, b.y + b.height * y, { steps: 3 });
+  await page.waitForTimeout(80);
+  await page.mouse.click(b.x + b.width * x, b.y + b.height * y);
+  await page.waitForTimeout(120);
+};
+const shoot = (page, name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+
+const tests = {
+  async samples({ page }) {
+    let r = await run(page, { shortcut: true });
+    assert(r.ok && r.text.includes('The map shows'), r.text);
+    await has(page, 'Map center');
+
+    // Draw a polygon, then run the SQL sample on it.
+    await pick(page, 'Draw a polygon');
+    for (const [x, y] of [[0.35, 0.35], [0.65, 0.35], [0.65, 0.65], [0.35, 0.65], [0.35, 0.65]]) await clickMap(page, x, y);
+    await page.keyboard.press('Enter');
+    const measured = await page.getByTestId('measure').innerText();
+    assert.match(measured, /km², perimeter .* km/);
+    await clear(page);
+    await sample(page, 'Area and buffer');
+    r = await run(page);
+    assert(r.ok, r.text);
+    const drawnArea = Number(/EPSG:32632\s+([\d.]+)/.exec(r.text)[1]);
+    const turfArea = Number(/([\d.,]+) km²/.exec(measured)[1].replace(',', ''));
+    assert(Math.abs(drawnArea / turfArea - 1) < 0.01, `SQL ${drawnArea} km², Turf ${turfArea} km²`);
+    await has(page, 'Buffer 500 m');
+    await shoot(page, 'drawn');
+
+    await page.route('http://localhost:8000/**', (route) => route.abort()); // even if one is running
+    await clear(page);
+    await sample(page, 'AI segmentation');
+    r = await run(page);
+    assert(r.ok && r.text.includes('backend is offline'), r.text);
+  },
+
+  async clusters({ page }) {
+    await sample(page, 'Spatial join');
+    await has(page, 'Cities');
+    const r = await run(page);
+    assert(r.ok, r.text);
+    assert.match(r.text, /\d+ of 1251 cities matched a country/);
+    assert.match(r.text, /name_country/);
+    await has(page, 'Cluster areas');
+    await page.waitForTimeout(1500);
+    await shoot(page, 'clusters');
+  },
+
+  /** Needs the backend: docker compose --profile backend up */
+  async backend({ page }) {
+    const online = await fetch('http://localhost:8000/health').then((r) => r.ok, () => false);
+    if (!online) return console.log('skip backend: nothing answers on http://localhost:8000');
+    await sample(page, 'AI segmentation');
+    let r = await run(page);
+    assert(r.ok, r.text);
+    assert.match(r.text, /[1-9]\d* segments, method: (sam|classical)/);
+    await has(page, 'Segments');
+    await page.waitForTimeout(3000);
+    await shoot(page, 'backend');
+    await clear(page);
+    await setCode(page, 'python', `import geoai_map
+r = await geoai_map.backend("timeseries", index="ndvi", bbox=[8.5, 47.35, 8.53, 47.37], start="2026-06-01", end="2026-06-30", max_items=2)
+print([row["mean"] > 0 for row in r["series"]])
+await geoai_map.backend("detect", image="https://example.org/a.tif", bbox=[0, 0, 1, 1])`);
+    r = await run(page);
+    assert(r.text.includes('[True, True]'), r.text);
+    assert(!r.ok && r.text.includes('INSTALL_ML=true') || r.text.includes('Could not read'), r.text);
+  },
+
+  async sentinel({ page }) {
+    await sample(page, 'Sentinel-2 over');
+    const r = await run(page);
+    assert(r.ok, r.text);
+    assert.match(r.text, /Mean NDVI in view: 0\.\d+/);
+    await page.waitForTimeout(3000);
+    await shoot(page, 'sentinel');
+  },
+
+  async stac({ page }) {
+    await page.getByRole('tab', { name: 'Imagery' }).click();
+    await page.getByRole('button', { name: 'Search the map view' }).click();
+    await page.getByTestId('scene').first().waitFor({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Insert Python code' }).first().click();
+    await page.getByLabel('Show as').selectOption('ndvi');
+    await page.getByRole('button', { name: 'Add to map' }).first().click();
+    await page.getByRole('tab', { name: 'Layers' }).click();
+    await page.getByTestId('layer').first().waitFor({ timeout: 40_000 });
+    assert.match((await layerNames(page))[0], /^NDVI \d{4}-\d\d-\d\d/);
+    await page.waitForTimeout(5000);
+    await clickMap(page, 0.5, 0.45);
+    await page.locator('.inspect').waitFor({ timeout: 20_000 });
+    assert.match(await page.locator('.inspect').innerText(), /Band 1[\s\S]*\(a − b\)/);
+    await shoot(page, 'stac');
+    // Landsat needs signed URLs from the other catalog.
+    await page.getByRole('tab', { name: 'Imagery' }).click();
+    await page.getByLabel('Dataset').selectOption('landsat-pc');
+    await page.getByLabel(/Cloud cover/).fill('80');
+    await page.getByRole('button', { name: 'Search the map view' }).click();
+    await page.getByText(/^L[CO]0/).first().waitFor({ timeout: 30_000 });
+  },
+
+  async imports({ page }) {
+    const files = ['cities.csv', 'cities_wkt.csv', 'cities_lv95.parquet', 'zones.geojson', 'zones_shp.zip', 'ramp.tif'];
+    await page.getByRole('banner').getByRole('button', { name: 'Import data' }).click();
+    await page.getByTestId('file-input').setInputFiles(files.map(fixture));
+    await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 60_000 });
+    const names = await layerNames(page);
+    for (const f of files) assert(names.includes(f.replace(/\.\w+$/, '')), `${f} missing from ${names}`);
+    await page.waitForTimeout(1500);
+    await shoot(page, 'imports');
+
+    // Reprojected files must land in the same place as the plain ones.
+    await setCode(page, 'sql', `
+      SELECT round(max(ST_Distance_Sphere(a.geom, b.geom)), 1) AS off_m, count(*) AS n
+      FROM cities a JOIN cities_lv95 b USING (name);
+      SELECT count(*) AS inside FROM cities c JOIN zones z ON ST_Within(c.geom, z.geom);
+      SELECT round(ST_Area(ST_Intersection(a.geom, b.geom)) / ST_Area(a.geom), 3) AS same
+      FROM zones a JOIN zones_shp b USING (zone);`);
+    let r = await run(page);
+    assert(r.ok, r.text);
+    const off = Number(/off_m\s+n\s+([\d.]+)\s+3/.exec(r.text)[1]);
+    assert(off < 5, `LV95 import is ${off} m off`);
+    assert.match(r.text, /same\s+1\s+1/);
+
+    // Python reads the same layers, writes to the map, and SQL sees the result.
+    await clear(page);
+    await setCode(page, 'python', `import geoai_map
+gdf = geoai_map.load_gdf("cities")
+gdf["big"] = gdf["pop"] > 150000
+geoai_map.add_geojson(gdf.to_crs(2056), name="From Python", color_by="big")
+rows = await geoai_map.sql("SELECT name, big, ST_X(geom) AS x FROM from_python ORDER BY name")
+print(rows)
+print(geoai_map.layers())
+import matplotlib.pyplot as plt
+plt.plot([1, 2, 3])
+gdf`);
+    r = await run(page);
+    assert(r.ok, r.text);
+    assert.match(r.text, /'name': 'Basel', 'big': True, 'x': 7\.588/);
+    assert.equal(await page.getByAltText('Plot made by the script').count(), 1);
+
+    await clear(page);
+    await setCode(page, 'sql', `CALL geoai_map.add_geojson((SELECT name, ST_Buffer(geom, 0.1) AS geom FROM cities), name => 'Rings', color => '#ff0000');
+CALL geoai_map.zoom_to('Rings');
+SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
+    r = await run(page);
+    assert(r.ok, r.text);
+    await has(page, 'Rings');
+
+    await page.getByRole('banner').getByRole('button', { name: 'Import data' }).click();
+    await page.getByTestId('file-input').setInputFiles({ name: 'bad.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n') });
+    await page.getByRole('alert').getByText('No coordinates found').waitFor();
+  },
+
+  async control({ page, context }) {
+    // An endless loop must stop, and Python must keep its state.
+    await setCode(page, 'python', 'x = 41\nwhile True:\n    pass');
+    await page.getByRole('button', { name: /^Run/ }).click();
+    await page.getByText('Running', { exact: true }).waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(500);
+    await page.getByRole('button', { name: 'Stop' }).click();
+    await page.getByTestId('done').waitFor({ timeout: 8000 });
+    await setCode(page, 'python', 'print(x + 1)');
+    let r = await run(page);
+    assert(r.ok && r.text.includes('42'), r.text);
+
+    await setCode(page, 'python', 'def f():\n    return 1 / 0\nf()');
+    r = await run(page);
+    assert(!r.ok && r.text.includes('File "<script>", line 2') && !r.text.includes('_pyodide'), r.text);
+    await clear(page);
+    await setCode(page, 'python', 'import geoai_map\ngeoai_map.add_cog("https://sentinel-cogs.s3.us-west-2.amazonaws.com/none.tif")\ngeoai_map.load_layer("nope")');
+    r = await run(page);
+    assert(!r.ok && r.text.includes("There is no vector layer called 'nope'") && r.text.includes('Could not read'), r.text);
+
+    await setCode(page, 'sql', 'SELECT count(*) FROM range(100000000) a, range(100000) b WHERE a.range % 7 = b.range % 5;');
+    await page.getByRole('button', { name: /^Run/ }).click();
+    await page.getByTestId('engine-sql').and(page.locator('[data-status=running]')).waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(1500);
+    const before = await page.getByTestId('done').count();
+    await page.getByRole('button', { name: 'Stop' }).click();
+    await page.getByTestId('done').nth(before).waitFor({ timeout: 8000 });
+    await setCode(page, 'sql', 'SELEC 1;');
+    r = await run(page);
+    assert(!r.ok && r.text.includes('syntax error'), r.text);
+
+    // Run only the selected line.
+    await clear(page);
+    await setCode(page, 'python', 'print("one")\nprint("two")');
+    await page.keyboard.press('Shift+Home');
+    r = await run(page, { shortcut: true });
+    assert(r.text.includes('two') && !r.text.includes('one\n'), r.text);
+
+    // Scripts survive a reload.
+    await page.getByRole('tab', { name: 'Scripts' }).click();
+    await page.getByLabel('Script name').fill('my script');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForTimeout(800);
+    await page.reload();
+    await page.getByRole('tab', { name: 'Scripts' }).click();
+    await page.getByText('my script', { exact: true }).first().waitFor();
+    await page.getByText('print("two")').waitFor();
+
+    const second = await context.newPage();
+    await second.setViewportSize({ width: 390, height: 800 });
+    await second.goto(URL_);
+    await second.locator('.monaco-editor').first().waitFor();
+    const overflow = await second.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    assert(overflow <= 0, `narrow layout overflows by ${overflow}px`);
+    await second.waitForTimeout(2500);
+    await shoot(second, 'narrow');
+  },
+
+  async layers({ page }) {
+    await page.getByRole('button', { name: 'Add sample layers' }).click();
+    await has(page, 'Cities');
+    await page.getByLabel('Draw points as').selectOption('heatmap');
+    await page.waitForTimeout(4000);
+    await shoot(page, 'heatmap');
+    await page.getByLabel('Draw points as').selectOption('hexbin');
+    await page.waitForTimeout(2500);
+    await shoot(page, 'hexbin');
+    await page.getByLabel('Draw points as').selectOption('standard');
+    await page.getByLabel('Color by').selectOption('pop_max');
+
+    await page.getByLabel('Tool').selectOption('dissolve');
+    await page.locator('form', { hasText: 'Vector tools' }).locator('select').nth(1).selectOption({ label: 'Countries' });
+    await page.getByLabel('Merge features that share').selectOption('continent');
+    await page.getByRole('button', { name: 'Dissolve', exact: true }).click();
+    await page.getByText('Added Countries dissolve').waitFor({ timeout: 30_000 });
+    await page.getByText('8 features').waitFor();
+    await page.getByLabel('Basemap').selectOption('positron');
+    await page.waitForTimeout(4000);
+    await shoot(page, 'layers');
+
+    const save = async (item) => {
+      await page.getByRole('button', { name: 'Export' }).click();
+      const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: item }).click()]);
+      return [d.suggestedFilename(), await readFile(await d.path())];
+    };
+    const [geojsonName, geojson] = await save('Cities as GeoJSON');
+    assert.equal(geojsonName, 'cities.geojson');
+    assert.equal(JSON.parse(geojson).features.length, 1251);
+    const [, png] = await save('Map image');
+    assert(png.length > 50_000, `map image is only ${png.length} bytes`);
+    const [, notebook] = await save('Jupyter notebook');
+    assert.equal(JSON.parse(notebook).nbformat, 4);
+    if (process.env.SHOTS) {
+      const { writeFile } = await import('node:fs/promises');
+      await writeFile(`${process.env.SHOTS}/export.ipynb`, notebook);
+      await writeFile(`${process.env.SHOTS}/export.png`, png);
+    }
+  },
+
+  async copilot({ page }) {
+    // A stand-in for any OpenAI-compatible server.
+    let seen = null;
+    const answer = 'This adds a point.\n\n```python\nimport geoai_map\ngeoai_map.add_geojson({"type": "Point", "coordinates": [8.5, 47.4]}, name="From copilot")\nprint("hello from copilot")\n```\nRun it.';
+    const server = createServer((req, res) => {
+      const head = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+      if (req.method === 'OPTIONS') return res.writeHead(204, head).end();
+      if (req.url === '/v1/models') return res.writeHead(200, { ...head, 'Content-Type': 'application/json' }).end('{"data":[{"id":"test-model"}]}');
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        seen = JSON.parse(body);
+        res.writeHead(200, { ...head, 'Content-Type': 'text/event-stream' });
+        for (let i = 0; i < answer.length; i += 7) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer.slice(i, i + 7) } }] })}\n\n`);
+        res.end('data: [DONE]\n\n');
+      });
+    }).listen(0);
+    try {
+      await page.getByRole('button', { name: 'Add sample layers' }).click();
+      await page.getByRole('button', { name: 'Copilot' }).click();
+      await page.getByRole('button', { name: 'Choose a model' }).click();
+      await page.getByLabel('Copilot provider').selectOption('custom');
+      await page.getByLabel('Server address').fill(`http://localhost:${server.address().port}/v1`);
+      await page.getByRole('button', { name: 'Connect' }).click();
+      await page.getByText('Connected. 1 model available.').waitFor();
+      await shoot(page, 'settings');
+      await page.getByRole('button', { name: 'Close', exact: true }).click();
+      await page.getByLabel('Message').fill('Add a point');
+      await page.keyboard.press('Enter');
+      await page.getByText('Run it.').waitFor();
+      const system = seen.messages[0].content;
+      assert(system.includes('SQL table cities') && system.includes('pop_max number') && system.includes('Map view'), 'context is incomplete');
+      await shoot(page, 'copilot');
+      const reply = page.getByTestId('answer');
+      await reply.getByRole('button', { name: 'Insert into editor' }).click();
+      const inserted = await page.locator('.monaco-editor .view-lines').first().innerText();
+      assert(inserted.replace(/\u00a0/g, ' ').includes('The map shows') || inserted.includes('get_bbox'), 'insert must keep existing code');
+      await reply.getByRole('button', { name: 'Run', exact: true }).click();
+      await page.getByTestId('done').waitFor({ timeout: 60_000 });
+      await has(page, 'From copilot');
+    } finally {
+      server.close();
+    }
+  },
+};
+
+async function runTest(name) {
+  const session = await open();
+  const began = Date.now();
+  try {
+    await session.page.goto(URL_);
+    await session.page.locator('.monaco-editor').first().waitFor({ timeout: 30_000 });
+    await session.page.locator('.maplibregl-canvas').first().waitFor();
+    await session.page.waitForTimeout(2500);
+    await tests[name](session);
+    assert.deepEqual(session.problems.filter((p) => p.startsWith('page error')), []);
+    console.log(`ok   ${name} (${((Date.now() - began) / 1000).toFixed(0)} s)`);
+    return true;
+  } catch (e) {
+    console.log(`FAIL ${name}: ${e.message}\n${session.problems.join('\n')}`);
+    await shoot(session.page, `${name}-failed`);
+    return false;
+  } finally {
+    await session.stop();
+  }
+}
+
+const wanted = process.argv.slice(2);
+const queue = Object.keys(tests).filter((name) => !wanted.length || wanted.includes(name));
+const stopServer = await serve();
+const results = [];
+// Three browsers at a time is as fast as a 4-core machine gets.
+await Promise.all([1, 2, 3].map(async () => {
+  for (let name; (name = queue.shift()); ) results.push(await runTest(name));
+}));
+stopServer();
+process.exit(results.every(Boolean) ? 0 : 1);

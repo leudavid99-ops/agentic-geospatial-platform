@@ -1,0 +1,26 @@
+# docker compose up                        the workbench on http://localhost:8080
+# docker compose --profile backend up      also the GeoAI backend on http://localhost:8000
+# INSTALL_ML=true docker compose --profile backend up --build    with SAM and object detection
+services:
+  web:
+    build: .
+    ports: ["127.0.0.1:8080:80"]
+
+  backend:
+    profiles: [backend]
+    build:
+      context: backend
+      args:
+        INSTALL_ML: ${INSTALL_ML:-false}
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:4173,http://localhost:8080}
+    volumes: ["models:/home/app/.cache"]
+    # For an NVIDIA GPU, install the NVIDIA Container Toolkit and uncomment:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
+
+volumes:
+  models:

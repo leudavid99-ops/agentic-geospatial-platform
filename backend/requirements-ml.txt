@@ -1,0 +1,8 @@
+# Adds SAM segmentation and building, car and ship detection. Several GB, and model weights
+# download on first use.
+-r requirements.txt
+torch>=2.10
+torchvision
+segment-geospatial>=1.7
+geoai-py>=0.45
+torchgeo>=0.10

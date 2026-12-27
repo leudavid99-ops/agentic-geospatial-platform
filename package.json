@@ -1,0 +1,61 @@
+{
+  "name": "geoai-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser-first GeoAI coding platform: Python, spatial SQL and satellite imagery, with no server.",
+  "license": "CC0-1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "vendor": "node scripts/vendor.mjs"
+  },
+  "dependencies": {
+    "@deck.gl/aggregation-layers": "^10.0.0",
+    "@deck.gl/core": "^10.0.0",
+    "@deck.gl/layers": "^10.0.0",
+    "@deck.gl/maplibre": "^10.0.0",
+    "@duckdb/duckdb-wasm": "1.33.1-dev57.0",
+    "@fontsource/barlow": "^6.0.1",
+    "@fontsource/jetbrains-mono": "^6.0.1",
+    "@turf/turf": "^7.5.1",
+    "fflate": "^0.8.4",
+    "geotiff": "^3.0.5",
+    "geotiff-geokeys-to-proj4": "^2026.12.12",
+    "idb-keyval": "^6.3.0",
+    "lucide-react": "^1.96.0",
+    "maplibre-gl": "^6.23.1",
+    "monaco-editor": "^0.58.0",
+    "proj4": "^2.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "react-resizable-panels": "^4.28.1",
+    "shpjs": "^6.2.0",
+    "terra-draw": "^1.42.1",
+    "terra-draw-maplibre-gl-adapter": "^1.5.0",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/shpjs": "^3.4.7",
+    "@vitejs/plugin-react": "^6.4.0",
+    "playwright": "^1.66.1",
+    "pyodide": "314.0.8",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

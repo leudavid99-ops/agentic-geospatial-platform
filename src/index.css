@@ -1,0 +1,98 @@
+@import 'tailwindcss';
+
+/* Colours follow nautical charts: deep water for surfaces, land buff for the main action,
+   shallow water for selection, and chart magenta for anything the user draws. */
+@theme {
+  --color-*: initial;
+  --color-deep: #12212a;
+  --color-shelf: #182b36;
+  --color-raised: #203744;
+  --color-line: #2f4b59;
+  --color-ink: #e3ecec;
+  --color-soft: #a3b8be;
+  --color-buff: #e6c477;
+  --color-buff-ink: #2a210c;
+  --color-shoal: #6fb7c9;
+  --color-mark: #e2679a;
+  --color-bad: #f28b7d;
+  --color-good: #93c98a;
+  --font-sans: 'Barlow', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --text-xs: 0.78rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.95rem;
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    @apply bg-deep text-ink font-sans text-sm antialiased;
+    overflow: hidden;
+    color-scheme: dark;
+  }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  :focus-visible { outline: 2px solid var(--color-shoal); outline-offset: 1px; }
+  ::selection { background: #3d6b7b; }
+  * { scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }
+  dialog::backdrop { background: rgb(8 16 21 / 0.6); }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex h-8 items-center justify-center gap-1.5 rounded px-2.5 text-sm font-medium whitespace-nowrap text-ink;
+    @apply hover:bg-raised disabled:opacity-45 disabled:hover:bg-transparent;
+  }
+  .btn-line { @apply border border-line; }
+  .btn-main { @apply bg-buff text-buff-ink font-semibold hover:bg-[#f0d28c] disabled:hover:bg-buff; }
+  .btn-icon { @apply inline-flex size-7 shrink-0 items-center justify-center rounded text-soft hover:bg-raised hover:text-ink disabled:opacity-35 disabled:hover:bg-transparent; }
+  .field {
+    @apply h-8 w-full min-w-0 rounded border border-line bg-deep px-2 text-sm text-ink placeholder:text-soft/70;
+  }
+  .field:focus { @apply border-shoal outline-none; }
+  .label { @apply mb-1 block text-xs text-soft; }
+  input[type='range'] { accent-color: var(--color-shoal); @apply h-5 w-full; }
+  input[type='color'] { @apply size-7 cursor-pointer rounded border border-line bg-transparent p-0.5; }
+}
+
+.splitter-x { width: 5px; background: var(--color-deep); }
+.splitter-y { height: 5px; background: var(--color-deep); }
+.splitter-x:hover, .splitter-y:hover,
+.splitter-x[data-separator='active'], .splitter-y[data-separator='active'] { background: var(--color-shoal); }
+.splitter-x:focus-visible, .splitter-y:focus-visible { outline: none; background: var(--color-shoal); }
+
+/* Map */
+.map-failed { display: grid; place-items: center; padding: 2rem; text-align: center; color: var(--color-soft); }
+.maplibregl-map { font: inherit !important; }
+.maplibregl-ctrl-group { background: var(--color-shelf) !important; border: 1px solid var(--color-line); box-shadow: none !important; }
+.maplibregl-ctrl-group button + button { border-top-color: var(--color-line) !important; }
+.maplibregl-ctrl-group button:not(:disabled):hover { background: var(--color-raised) !important; }
+.maplibregl-ctrl-icon { filter: invert(0.88) hue-rotate(180deg); }
+.maplibregl-ctrl-scale { background: rgb(18 33 42 / 0.75) !important; border-color: var(--color-ink) !important; color: var(--color-ink) !important; font-size: 0.72rem !important; }
+.maplibregl-ctrl-attrib { background: rgb(18 33 42 / 0.8) !important; color: var(--color-soft) !important; font-size: 0.7rem; }
+.maplibregl-ctrl-attrib a { color: var(--color-soft) !important; }
+.maplibregl-ctrl-attrib-button { filter: invert(0.85); }
+.maplibregl-popup-content {
+  background: var(--color-shelf) !important; color: var(--color-ink); border: 1px solid var(--color-line);
+  border-radius: 4px; padding: 8px 10px !important; box-shadow: 0 6px 18px rgb(5 12 16 / 0.45) !important;
+  max-height: 300px; overflow: auto; font-size: 0.8rem;
+}
+.maplibregl-popup-tip { display: none; }
+.maplibregl-popup-close-button { color: var(--color-soft); padding: 2px 7px; font-size: 1rem; }
+.maplibregl-popup-content b { display: block; margin: 0 14px 4px 0; font-weight: 600; }
+.maplibregl-popup-content th { padding: 1px 10px 1px 0; text-align: left; font-weight: 400; color: var(--color-soft); vertical-align: top; }
+.maplibregl-popup-content td { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.maplibregl-popup-content i { color: var(--color-soft); font-style: normal; font-size: 0.74rem; }
+.tip { pointer-events: none; }
+
+/* Copilot answers */
+.prose-chat > * + * { margin-top: 0.6rem; }
+.prose-chat ul, .prose-chat ol { padding-left: 1.2rem; }
+.prose-chat ul { list-style: disc; }
+.prose-chat ol { list-style: decimal; }
+.prose-chat a { color: var(--color-shoal); text-decoration: underline; }
+.prose-chat :not(pre) > code { background: var(--color-raised); border-radius: 3px; padding: 0.05em 0.3em; font: 0.86em var(--font-mono); }
+
+@keyframes drawer { from { transform: translateX(100%); } }
+.drawer { animation: drawer 0.18s ease-out; }
+@media (prefers-reduced-motion: reduce) { .drawer { animation: none; } }

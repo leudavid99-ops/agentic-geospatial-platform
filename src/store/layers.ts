@@ -1,0 +1,154 @@
+import { create } from 'zustand';
+import {
+  assertLonLat, bboxOf, fieldsOf, geometryTypesOf, tableName, toFeatureCollection, unique,
+} from '../geo/features.ts';
+import { CATEGORICAL } from '../geo/ramps.ts';
+import type {
+  BBox, Layer, RasterLayer, RasterSource, RasterStyle, VectorLayer, VectorStyle,
+} from '../types.ts';
+
+interface LayerState {
+  /** Index 0 is drawn on top. */
+  layers: Layer[];
+  selectedId: string | null;
+}
+export const useLayers = create<LayerState>(() => ({ layers: [], selectedId: null }));
+
+const set = useLayers.setState;
+const get = useLayers.getState;
+let colorIndex = 0;
+
+export const allLayers = () => get().layers;
+export const vectorLayers = () => get().layers.filter((l): l is VectorLayer => l.kind === 'vector');
+
+/** Finds a layer by id, display name or table name. */
+export function findLayer(key: string): Layer | undefined {
+  const { layers } = get();
+  return (
+    layers.find((l) => l.id === key || l.name === key) ??
+    layers.find((l) => l.table === key || l.table === tableName(key))
+  );
+}
+
+function names(name: string, existing: Layer | undefined): { name: string; table: string } {
+  if (existing) return { name: existing.name, table: existing.table };
+  const { layers } = get();
+  const finalName = unique(name.trim() || 'Layer', new Set(layers.map((l) => l.name)), ' ');
+  return {
+    name: finalName,
+    table: unique(tableName(finalName), new Set(layers.map((l) => l.table)), '_'),
+  };
+}
+
+function upsert(layer: Layer): void {
+  set((s) => {
+    const at = s.layers.findIndex((l) => l.id === layer.id);
+    if (at < 0) return { layers: [layer, ...s.layers], selectedId: layer.id };
+    return { layers: s.layers.with(at, layer) };
+  });
+}
+
+/** Adding a layer under a name that exists replaces its data, so re-running a script is tidy. */
+export function addVector(
+  input: unknown,
+  opts: {
+    name: string;
+    origin: Layer['origin'];
+    style?: Partial<VectorStyle>;
+    replace?: boolean;
+  },
+): VectorLayer {
+  const data = toFeatureCollection(input);
+  const bbox = bboxOf(data);
+  assertLonLat(bbox);
+  const found = opts.replace === false ? undefined : get().layers.find((l) => l.name === opts.name);
+  const old = found?.kind === 'vector' ? found : undefined;
+  if (found && !old) removeLayer(found.id);
+  const fields = fieldsOf(data);
+  const style: VectorStyle = {
+    color: old?.style.color ?? CATEGORICAL[colorIndex++ % CATEGORICAL.length]!,
+    colorBy: null, ramp: 'viridis', radius: 5, lineWidth: 1.5, fillOpacity: 0.35, renderer: 'standard',
+    ...old?.style,
+    ...opts.style,
+  };
+  if (style.colorBy && !fields.some((f) => f.name === style.colorBy)) style.colorBy = null;
+  const layer: VectorLayer = {
+    kind: 'vector',
+    id: old?.id ?? crypto.randomUUID(),
+    ...names(opts.name, old),
+    visible: true,
+    opacity: old?.opacity ?? 1,
+    bbox,
+    origin: opts.origin,
+    data,
+    version: (old?.version ?? 0) + 1,
+    fields,
+    geometryTypes: geometryTypesOf(data),
+    style,
+  };
+  upsert(layer);
+  return layer;
+}
+
+export function addRaster(opts: {
+  name: string;
+  origin: Layer['origin'];
+  source: RasterSource;
+  style: RasterStyle;
+  bbox: BBox | null;
+}): RasterLayer {
+  const found = get().layers.find((l) => l.name === opts.name);
+  const old = found?.kind === 'raster' ? found : undefined;
+  if (found && !old) removeLayer(found.id);
+  const layer: RasterLayer = {
+    kind: 'raster',
+    id: old?.id ?? crypto.randomUUID(),
+    ...names(opts.name, old),
+    visible: true,
+    opacity: old?.opacity ?? 1,
+    bbox: opts.bbox,
+    origin: opts.origin,
+    source: opts.source,
+    style: opts.style,
+    version: (old?.version ?? 0) + 1,
+  };
+  upsert(layer);
+  return layer;
+}
+
+export function patchLayer(id: string, patch: { visible?: boolean; opacity?: number }): void {
+  set((s) => ({ layers: s.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) }));
+}
+export function patchVectorStyle(id: string, style: Partial<VectorStyle>): void {
+  set((s) => ({
+    layers: s.layers.map((l) =>
+      l.id === id && l.kind === 'vector' ? { ...l, style: { ...l.style, ...style } } : l,
+    ),
+  }));
+}
+export function patchRasterStyle(id: string, style: Partial<RasterStyle>): void {
+  set((s) => ({
+    layers: s.layers.map((l) =>
+      l.id === id && l.kind === 'raster'
+        ? { ...l, style: { ...l.style, ...style }, version: l.version + 1 }
+        : l,
+    ),
+  }));
+}
+export function removeLayer(id: string): void {
+  set((s) => ({
+    layers: s.layers.filter((l) => l.id !== id),
+    selectedId: s.selectedId === id ? null : s.selectedId,
+  }));
+}
+export function moveLayer(id: string, by: -1 | 1): void {
+  set((s) => {
+    const from = s.layers.findIndex((l) => l.id === id);
+    const to = from + by;
+    if (from < 0 || to < 0 || to >= s.layers.length) return s;
+    const layers = [...s.layers];
+    [layers[from], layers[to]] = [layers[to]!, layers[from]!];
+    return { layers };
+  });
+}
+export const selectLayer = (id: string | null) => set({ selectedId: id });

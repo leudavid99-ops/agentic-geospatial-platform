@@ -1,0 +1,8 @@
+# Enough for health, NDVI/NDWI, time series and classical segmentation. No GPU, no PyTorch.
+fastapi>=0.115
+uvicorn[standard]>=0.32
+numpy>=2.0
+rasterio>=1.4
+scikit-image>=0.24
+shapely>=2.0
+pystac-client>=0.8
