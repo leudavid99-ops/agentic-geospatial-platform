@@ -21,6 +21,8 @@
   --text-xs: 0.78rem;
   --text-sm: 0.875rem;
   --text-base: 0.95rem;
+  --text-lg: 1.1rem;
+  --text-2xl: 1.55rem;
 }
 
 @layer base {
@@ -85,14 +87,10 @@
 .maplibregl-popup-content i { color: var(--color-soft); font-style: normal; font-size: 0.74rem; }
 .tip { pointer-events: none; }
 
-/* Copilot answers */
+/* Chat answers */
 .prose-chat > * + * { margin-top: 0.6rem; }
 .prose-chat ul, .prose-chat ol { padding-left: 1.2rem; }
 .prose-chat ul { list-style: disc; }
 .prose-chat ol { list-style: decimal; }
 .prose-chat a { color: var(--color-shoal); text-decoration: underline; }
 .prose-chat :not(pre) > code { background: var(--color-raised); border-radius: 3px; padding: 0.05em 0.3em; font: 0.86em var(--font-mono); }
-
-@keyframes drawer { from { transform: translateX(100%); } }
-.drawer { animation: drawer 0.18s ease-out; }
-@media (prefers-reduced-motion: reduce) { .drawer { animation: none; } }

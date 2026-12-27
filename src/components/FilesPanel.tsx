@@ -1,5 +1,7 @@
 import { Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { t } from '../i18n.ts';
+import { openSample, SAMPLES } from '../samples/index.ts';
 import { deleteScript, openCode, saveScript, useWorkspace } from '../store/workspace.ts';
 import { IconButton } from './ui.tsx';
 
@@ -17,11 +19,11 @@ export function FilesPanel() {
           setName('');
         }}
       >
-        <input className="field" aria-label="Script name" placeholder={`Name this ${language === 'sql' ? 'SQL' : 'Python'} script`} value={name} onChange={(e) => setName(e.target.value)} />
-        <button type="submit" className="btn btn-line" disabled={!name.trim()}>Save</button>
+        <input className="field" aria-label={t('Script name')} placeholder={t('Name this {language} script', { language: language === 'sql' ? 'SQL' : 'Python' })} value={name} onChange={(e) => setName(e.target.value)} />
+        <button type="submit" className="btn btn-line" disabled={!name.trim()}>{t('Save')}</button>
       </form>
       {scripts.length === 0 ? (
-        <p className="mt-3 text-soft">Saved scripts stay in this browser. Nothing is uploaded.</p>
+        <p className="mt-3 text-soft">{t('Saved scripts stay in this browser. Nothing is uploaded.')}</p>
       ) : (
         <ul className="mt-3">
           {scripts.map((s) => (
@@ -32,11 +34,22 @@ export function FilesPanel() {
                   {s.language === 'sql' ? 'SQL' : 'Python'}, {new Date(s.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                 </span>
               </button>
-              <IconButton icon={Trash2} label={`Delete ${s.name}`} onClick={() => confirm(`Delete ${s.name}?`) && deleteScript(s.id)} />
+              <IconButton icon={Trash2} label={t('Delete {name}', { name: s.name })} onClick={() => confirm(t('Delete {name}?', { name: s.name })) && deleteScript(s.id)} />
             </li>
           ))}
         </ul>
       )}
+      <h3 className="mt-5 font-medium">{t('Samples')}</h3>
+      <ul className="mt-1">
+        {SAMPLES.map((s) => (
+          <li key={s.id}>
+            <button type="button" className="w-full rounded px-1 py-1 text-left hover:bg-raised" onClick={() => void openSample(s)}>
+              <span className="block font-medium">{t(s.title)}</span>
+              <span className="block text-xs text-soft">{s.language === 'sql' ? 'SQL' : 'Python'}. {t(s.summary)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

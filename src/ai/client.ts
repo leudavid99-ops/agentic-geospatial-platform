@@ -1,3 +1,4 @@
+import { t } from '../i18n.ts';
 import { useSettings } from '../store/settings.ts';
 
 export interface Provider {
@@ -19,9 +20,18 @@ export const PROVIDERS: Provider[] = [
   { id: 'custom', label: 'Other OpenAI-compatible server', baseUrl: '', needsKey: false },
 ];
 
-export interface ChatMessage {
-  role: 'system' | 'user' | 'assistant';
-  content: string;
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+export type ChatMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+export interface Tool {
+  type: 'function';
+  function: { name: string; description: string; parameters: object };
 }
 export interface Endpoint {
   baseUrl: string;
@@ -74,23 +84,65 @@ export async function listModels(e: Endpoint): Promise<string[]> {
   return (body.data ?? []).map((m) => m.id.replace(/^models\//, '')).sort();
 }
 
-/** Streams a chat answer. Calls onText with the full text so far. */
-export async function chat(messages: ChatMessage[], onText: (text: string) => void, signal: AbortSignal): Promise<string> {
+interface CallDelta { index?: number; id?: string; function?: { name?: string; arguments?: string | object }; [extra: string]: unknown }
+interface Chunk { choices?: { delta?: { content?: string | null; tool_calls?: CallDelta[] } }[]; error?: { message?: string } }
+
+/** Some local models write the tool call as text instead of using the tool channel. */
+export function callFromText(text: string, names: string[]): ToolCall | null {
+  const body = text.replace(/<\/?tool_call>/g, '').replace(/^\s*```(?:json)?|```\s*$/g, '').trim();
+  if (!body.startsWith('{')) return null;
+  try {
+    const v = JSON.parse(body) as { name?: unknown; arguments?: unknown; parameters?: unknown };
+    if (typeof v.name !== 'string' || !names.includes(v.name)) return null;
+    return { id: `text_${crypto.randomUUID()}`, type: 'function', function: { name: v.name, arguments: JSON.stringify(v.arguments ?? v.parameters ?? {}) } };
+  } catch {
+    return null;
+  }
+}
+
+/** Streams one answer. onText gets the full text so far. */
+export async function chat(messages: ChatMessage[], o: {
+  tools?: Tool[]; signal: AbortSignal; onText: (text: string) => void;
+}): Promise<{ text: string; calls: ToolCall[] }> {
   const { baseUrl, apiKey, model } = useSettings.getState();
-  if (!model) throw new Error('Choose a model in AI settings first.');
-  const r = await request({ baseUrl, apiKey }, '/chat/completions', {
-    method: 'POST', signal, body: JSON.stringify({ model, messages, stream: true }),
-  });
+  if (!model) throw new Error(t('Choose a model in the AI settings first.'));
+  let r: Response;
+  try {
+    r = await request({ baseUrl, apiKey }, '/chat/completions', {
+      method: 'POST', signal: o.signal, body: JSON.stringify({ model, messages, stream: true, ...(o.tools?.length ? { tools: o.tools } : {}) }),
+    });
+  } catch (e) {
+    if (e instanceof Error && /support.{0,20}tool|tool.{0,30}support|function calling/i.test(e.message)) {
+      throw new Error(t('The model {model} cannot use tools, so it cannot work on the map. Choose another one in the AI settings, for example qwen3 in Ollama.', { model }), { cause: e });
+    }
+    throw e;
+  }
   let text = '';
+  const calls: ToolCall[] = [];
   for await (const data of serverEvents(r.body!)) {
     if (data === '[DONE]') break;
-    const chunk = JSON.parse(data) as { choices?: { delta?: { content?: string | null } }[]; error?: { message?: string } };
-    if (chunk.error) throw new Error(chunk.error.message ?? 'The AI server stopped with an error.');
-    const delta = chunk.choices?.[0]?.delta?.content;
-    if (delta) onText((text += delta));
+    const chunk = JSON.parse(data) as Chunk;
+    if (chunk.error) throw new Error(chunk.error.message ?? t('The AI server stopped with an error.'));
+    const delta = chunk.choices?.[0]?.delta;
+    if (delta?.content) o.onText((text += delta.content));
+    for (const { index, id, function: f, ...extra } of delta?.tool_calls ?? []) {
+      // Servers number parallel calls. A few leave the number out and send each call whole.
+      const at = index ?? (id && !calls.some((c) => c?.id === id) ? calls.length : Math.max(0, calls.length - 1));
+      const call = (calls[at] ??= { ...extra, id: id ?? `call_${crypto.randomUUID()}`, type: 'function', function: { name: '', arguments: '' } });
+      if (f?.name) call.function.name = f.name;
+      if (f?.arguments) call.function.arguments += typeof f.arguments === 'string' ? f.arguments : JSON.stringify(f.arguments);
+    }
   }
-  if (!text) throw new Error('The model returned an empty answer. Try again or choose another model.');
-  return text;
+  const made = calls.filter(Boolean);
+  if (!made.length && o.tools) {
+    const call = callFromText(text, o.tools.map((x) => x.function.name));
+    if (call) {
+      o.onText('');
+      return { text: '', calls: [call] };
+    }
+  }
+  if (!text && !made.length) throw new Error(t('The model returned an empty answer. Try again or choose another model.'));
+  return { text, calls: made };
 }
 
 export async function* serverEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {

@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
+import { importAll } from './agent/agent.ts';
+import { Chat } from './components/Chat.tsx';
 import { ConsolePane } from './components/ConsolePane.tsx';
-import { Copilot } from './components/Copilot.tsx';
 import { EditorPane } from './components/EditorPane.tsx';
-import { ImportDialog, importAll } from './components/ImportDialog.tsx';
+import { ImportDialog } from './components/ImportDialog.tsx';
 import { MapPane } from './components/MapPane.tsx';
 import { SettingsDialog } from './components/SettingsDialog.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Toolbar } from './components/Toolbar.tsx';
 import { runCode } from './engine/run.ts';
+import { t } from './i18n.ts';
+import { useSettings } from './store/settings.ts';
 import { useWorkspace } from './store/workspace.ts';
 
 const NARROW = '(max-width: 900px)';
@@ -25,22 +28,25 @@ function useNarrow(): boolean {
 }
 
 export function App() {
-  const copilotOpen = useWorkspace((s) => s.copilotOpen);
-  const dialog = useWorkspace((s) => s.dialog);
-  const notice = useWorkspace((s) => s.notice);
+  const { dialog, notice, codeOpen } = useWorkspace();
+  const language = useSettings((s) => s.language);
   const narrow = useNarrow();
-  const [sidebarOpen, setSidebarOpen] = useState(!narrow);
   const [dropping, setDropping] = useState(false);
-  const columns = useDefaultLayout({ id: narrow ? 'rows' : 'columns', storage: localStorage });
-  const center = useDefaultLayout({ id: 'center', storage: localStorage });
+  const columns = useDefaultLayout({ id: narrow ? 'chat-rows' : 'chat-columns', storage: localStorage });
+  const center = useDefaultLayout({ id: 'map-code', storage: localStorage });
+  useEffect(() => void (document.documentElement.lang = language), [language]);
+  // The side panel would cover the map on a phone, so it starts closed there.
+  useEffect(() => {
+    if (narrow) useWorkspace.setState({ panel: null });
+  }, [narrow]);
 
   // Monaco handles the shortcut while it has focus; this covers the rest of the page.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.defaultPrevented) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.defaultPrevented && useWorkspace.getState().codeOpen) {
         e.preventDefault();
-        const { language, code } = useWorkspace.getState();
-        void runCode(language, code[language]);
+        const { language: tab, code } = useWorkspace.getState();
+        void runCode(tab, code[tab]);
       }
     };
     addEventListener('keydown', onKey);
@@ -74,11 +80,11 @@ export function App() {
     };
   }, []);
 
+  const chat = <Panel id="chat" defaultSize={narrow ? '52%' : '36%'} minSize={narrow ? '25%' : '20rem'} maxSize={narrow ? '75%' : '60%'}><Chat /></Panel>;
   return (
     <div className="flex h-full flex-col">
-      <Toolbar sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((v) => !v)} />
+      <Toolbar />
       <main className="relative flex min-h-0 flex-1">
-        {sidebarOpen && <Sidebar floating={narrow} onClose={() => setSidebarOpen(false)} />}
         <Group
           key={narrow ? 'rows' : 'columns'}
           orientation={narrow ? 'vertical' : 'horizontal'}
@@ -86,22 +92,32 @@ export function App() {
           onLayoutChanged={columns.onLayoutChanged}
           className="min-w-0 flex-1"
         >
-          <Panel id="code" defaultSize="46%" minSize="20%">
-            <Group orientation="vertical" defaultLayout={center.defaultLayout} onLayoutChanged={center.onLayoutChanged}>
-              <Panel id="editor" defaultSize="62%" minSize="15%"><EditorPane /></Panel>
-              <Separator className="splitter-y" aria-label="Resize editor and console" />
-              <Panel id="console" defaultSize="38%" minSize="10%"><ConsolePane /></Panel>
+          {!narrow && chat}
+          {!narrow && <Separator className="splitter-x" aria-label={t('Resize chat and map')} />}
+          <Panel id="map" defaultSize={narrow ? '48%' : '64%'} minSize="25%">
+            <Group orientation="vertical" defaultLayout={codeOpen ? center.defaultLayout : undefined} onLayoutChanged={codeOpen ? center.onLayoutChanged : undefined}>
+              <Panel id="map-view" defaultSize={codeOpen ? '55%' : '100%'} minSize="15%"><MapPane /></Panel>
+              {codeOpen && <Separator className="splitter-y" aria-label={t('Resize map and code')} />}
+              {codeOpen && (
+                <Panel id="code" defaultSize="45%" minSize="20%">
+                  <Group orientation={narrow ? 'vertical' : 'horizontal'}>
+                    <Panel id="editor" defaultSize="58%" minSize="20%"><EditorPane /></Panel>
+                    <Separator className={narrow ? 'splitter-y' : 'splitter-x'} aria-label={t('Resize editor and console')} />
+                    <Panel id="console" defaultSize="42%" minSize="15%"><ConsolePane /></Panel>
+                  </Group>
+                </Panel>
+              )}
             </Group>
           </Panel>
-          <Separator className={narrow ? 'splitter-y' : 'splitter-x'} aria-label="Resize code and map" />
-          <Panel id="map" defaultSize="54%" minSize="20%"><MapPane /></Panel>
+          {narrow && <Separator className="splitter-y" aria-label={t('Resize chat and map')} />}
+          {narrow && chat}
         </Group>
-        {copilotOpen && <Copilot />}
+        <Sidebar floating={narrow} />
         {dropping && (
           <div className="pointer-events-none absolute inset-2 z-40 grid place-items-center rounded border-2 border-dashed border-shoal bg-deep/85 text-center">
             <p className="text-lg font-medium">
-              Drop to add to the map
-              <span className="block text-sm font-normal text-soft">GeoJSON, GeoParquet, CSV, GeoTIFF or zipped Shapefile</span>
+              {t('Drop to add to the map')}
+              <span className="block text-sm font-normal text-soft">{t('GeoJSON, GeoParquet, CSV with coordinates, GeoTIFF, zipped Shapefile')}</span>
             </p>
           </div>
         )}

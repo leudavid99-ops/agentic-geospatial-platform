@@ -5,6 +5,8 @@ import type { Language, SavedScript } from '../types.ts';
 
 export type EngineStatus = 'idle' | 'loading' | 'ready' | 'running' | 'error';
 
+export type PanelId = 'layers' | 'imagery' | 'tools' | 'scripts';
+
 interface WorkspaceState {
   projectName: string;
   language: Language;
@@ -14,7 +16,10 @@ interface WorkspaceState {
   openScript: Record<Language, string | null>;
   engines: Record<Language, { status: EngineStatus; detail: string }>;
   running: Language | null;
-  copilotOpen: boolean;
+  /** The editor and console below the map. */
+  codeOpen: boolean;
+  /** The panel on the right. */
+  panel: PanelId | null;
   dialog: 'settings' | 'import' | null;
   notice: { text: string; tone: 'info' | 'error' } | null;
 }
@@ -30,7 +35,8 @@ export const useWorkspace = create<WorkspaceState>(() => ({
     sql: { status: 'idle', detail: 'Starts on first run' },
   },
   running: null,
-  copilotOpen: false,
+  codeOpen: false,
+  panel: 'layers',
   dialog: null,
   notice: null,
 }));
@@ -79,6 +85,7 @@ export const setEngine = (language: Language, status: EngineStatus, detail: stri
 export function openCode(language: Language, code: string, scriptId: string | null = null): void {
   set((s) => ({
     language,
+    codeOpen: true,
     code: { ...s.code, [language]: code },
     openScript: { ...s.openScript, [language]: scriptId },
   }));
@@ -106,6 +113,10 @@ export const deleteScript = (id: string) =>
       sql: s.openScript.sql === id ? null : s.openScript.sql,
     },
   }));
+
+export function openPanel(id: PanelId | 'settings' | 'import'): void {
+  set(id === 'settings' || id === 'import' ? { dialog: id } : { panel: id });
+}
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 export function notify(text: string, tone: 'info' | 'error' = 'info'): void {

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BASEMAPS, type BasemapId } from '../config.ts';
 import { clearDrawings, createMap, getMap, setDrawMode } from '../geo/mapController.ts';
 import { measure } from '../geo/tools.ts';
+import { t } from '../i18n.ts';
 import { useMap } from '../store/map.ts';
 import type { DrawMode } from '../types.ts';
 import { MapFrame } from './MapFrame.tsx';
@@ -37,25 +38,25 @@ export function MapPane() {
   const last = drawn.at(-1);
 
   return (
-    <section aria-label="Map" className="relative h-full bg-deep">
+    <section aria-label={t('Map')} className="relative h-full bg-deep">
       <div className="absolute inset-0 pt-5 pl-5"><div ref={host} className="h-full" /></div>
       {created && <MapFrame />}
       <div className="absolute top-8 left-8 z-10 flex flex-col gap-0.5 rounded border border-line bg-shelf p-0.5">
-        {TOOLS.map((t) => (
-          <IconButton key={t.mode} icon={t.icon} label={t.label} active={drawMode === t.mode && !(measuring && t.mode === 'linestring')} onClick={() => setDrawMode(t.mode)} />
+        {TOOLS.map((tool) => (
+          <IconButton key={tool.mode} icon={tool.icon} label={t(tool.label)} active={drawMode === tool.mode && !(measuring && tool.mode === 'linestring')} onClick={() => setDrawMode(tool.mode)} />
         ))}
-        <IconButton icon={Ruler} label="Measure distance" active={measuring && drawMode === 'linestring'} onClick={() => setDrawMode('linestring', true)} />
-        <IconButton icon={Trash2} label="Clear drawings" disabled={!drawn.length} onClick={clearDrawings} />
+        <IconButton icon={Ruler} label={t('Measure distance')} active={measuring && drawMode === 'linestring'} onClick={() => setDrawMode('linestring', true)} />
+        <IconButton icon={Trash2} label={t('Clear drawings')} disabled={!drawn.length} onClick={clearDrawings} />
       </div>
       <select
-        aria-label="Basemap" value={basemap} onChange={(e) => useMap.setState({ basemap: e.target.value as BasemapId })}
+        aria-label={t('Basemap')} value={basemap} onChange={(e) => useMap.setState({ basemap: e.target.value as BasemapId })}
         className="absolute top-8 right-3 z-10 h-8 rounded border border-line bg-shelf px-2 text-sm"
       >
-        {BASEMAPS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+        {BASEMAPS.map((b) => <option key={b.id} value={b.id}>{t(b.label)}</option>)}
       </select>
       <div className="pointer-events-none absolute inset-x-0 top-8 z-10 flex justify-center px-24">
         {HINTS[drawMode] ? (
-          <p className="rounded bg-shelf/95 px-3 py-1.5 text-center">{HINTS[drawMode]}</p>
+          <p className="rounded bg-shelf/95 px-3 py-1.5 text-center">{t(HINTS[drawMode])}</p>
         ) : last ? (
           <p className="rounded bg-shelf/95 px-3 py-1.5 text-center tabular-nums" data-testid="measure">
             <span className="mr-1.5 inline-block size-2 rounded-full bg-mark" />{measure(last.geometry)}
@@ -83,7 +84,7 @@ function Readout() {
   }, []);
   return (
     <p className="pointer-events-none absolute bottom-9 left-8 z-10 rounded bg-shelf/90 px-2 py-1 text-xs tabular-nums" title="Latitude, longitude">
-      <span ref={text}>Lat, lon</span>
+      <span ref={text}>{t('Lat, lon')}</span>
       <span className="ml-3 text-soft">Zoom {zoom.toFixed(1)}</span>
     </p>
   );
