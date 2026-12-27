@@ -29,6 +29,8 @@ export interface Metadata {
   url: string;
   /** The publisher's page, a search in the national catalogue, or the source as a whole. */
   kind: 'page' | 'search' | 'source';
+  /** The publisher's detailed description, when the page above is the summary in the national catalogue. */
+  details?: string;
 }
 
 /** What a layer is: published data as it came, or something made from it. */

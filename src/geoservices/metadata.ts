@@ -1,5 +1,6 @@
 import { isPublicBody } from '../geo/provenance.ts';
 import type { Metadata } from '../types.ts';
+import { datasetPage, fullRecord, recordId } from './geocat.ts';
 import type { ServiceLayer } from './types.ts';
 
 const GEOCAT = 'https://www.geocat.ch/geonetwork/srv/ger/catalog.search#';
@@ -9,9 +10,9 @@ const DESCRIPTION = /https?:\/\/(?:www\.geocat\.ch\/|geo\.jura\.ch\/geodonnees\/
 /** The page about a dataset that its publisher links, or null. Files that only list the layers of a service do not count. */
 export function publishedMetadata(given: string | null | undefined, abstract = '', serviceUrl = ''): Metadata | null {
   const url = given?.trim().replace(/^http:/, 'https:') ?? '';
-  // The raw record of the national catalogue has a readable page too.
-  const record = /geocat\.ch\/.*[?&]id=([\w-]+)/i.exec(url)?.[1];
-  if (record) return { url: `${GEOCAT}/metadata/${record}`, kind: 'page' };
+  // The national catalogue has several addresses for one entry, some of them raw data.
+  const record = recordId(url);
+  if (record) return { url: datasetPage(record), kind: 'page', details: fullRecord(record) };
   if (url.includes('geocat.ch/')) return { url, kind: 'page' };
   const intercantonal = /\/\/(?:\w+\.)?geodienste\.ch\/db\/([a-z\d_]+?)_v?\d[\d_]*\//.exec(serviceUrl)?.[1];
   if (intercantonal) return { url: `https://www.geodienste.ch/services/${intercantonal}/info`, kind: 'page' };

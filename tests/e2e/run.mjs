@@ -362,6 +362,25 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     await shoot(page, 'places');
   },
 
+  /** The two links to the description of a dataset. The canton's map is replaced, because its server does not answer everywhere. */
+  async metadata({ page }) {
+    const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    await page.route('https://wms.geo.bs.ch/**', (r) => r.fulfill({ contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: dot }));
+    const r = await ask(page, 'Zeige die Statischen Waldgrenzen vom Kanton Basel-Stadt als Karte');
+    assert.deepEqual(r.steps, ['done'], r.text);
+    const row = page.getByTestId('layer').first();
+    const link = row.locator('[data-testid=metadata][href="https://www.geocat.ch/datahub/dataset/760f928a-e394-4397-aa59-ba71dcce9b49"]');
+    await link.waitFor({ timeout: 20000 });
+    assert.equal(await row.getByTestId('metadata-details').getAttribute('href'), 'https://api.geo.bs.ch/geometa/v1/metadata_details/dataset/published/html/49a6d4ed-5c37-4ac7-98f8-ee498eec197b');
+    if ((await row.locator('[data-layer-name]').getAttribute('aria-expanded')) !== 'true') await row.locator('[data-layer-name]').click();
+    await shoot(page, 'metadata');
+    const [tab] = await Promise.all([page.context().waitForEvent('page'), link.click()]);
+    await tab.getByText('Statische Waldgrenze').first().waitFor({ timeout: 45000 });
+    await tab.waitForTimeout(2000);
+    await shoot(tab, 'metadata-geocat');
+    await tab.close();
+  },
+
   /** Services of cantons that answered when this was written. */
   async datasets({ page }) {
     // The canton counts, not the part of it that the map shows.
@@ -375,7 +394,8 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     assert.deepEqual(r.steps, ['done'], r.text);
     assert((await layerNames(page))[0].startsWith('Fruchtfolgeflächen'), String(await layerNames(page)));
     const row = page.getByTestId('layer').first();
-    assert.match(await row.getByTestId('metadata').getAttribute('href'), /^https:\/\/\S+/);
+    await row.locator('[data-testid=metadata][href*="geocat.ch/datahub/dataset/"]').waitFor({ timeout: 20000 });
+    assert.match(await row.getByTestId('metadata-details').getAttribute('href'), /^https:\/\/\S+/);
 
     // Official data is marked as such, and results are not.
     const kinds = () => page.getByTestId('layer').getByTestId('provenance').evaluateAll((all) => all.map((x) => x.dataset.kind));

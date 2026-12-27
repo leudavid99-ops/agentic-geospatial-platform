@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Eye, EyeOff, Info, LocateFixed, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Eye, EyeOff, FileText, Info, LocateFixed, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { isPointLayer } from '../geo/features.ts';
 import { rangeOf, zoomToLayer } from '../geo/mapController.ts';
@@ -55,13 +55,23 @@ function swatch(layer: Layer): string {
 
 const LAYER = '\u0000layer';
 
-function MetadataLink({ url, kind }: Metadata) {
-  const label = kind === 'page' ? t('Open official metadata') : kind === 'search' ? t('Find metadata on geocat.ch') : t('Source and license');
-  return (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="btn-icon" title={label} aria-label={label} data-testid="metadata">
-      <Info size={16} strokeWidth={1.8} />
+function MetadataLinks({ url, kind, details }: Metadata) {
+  const pages = metadataPages({ url, kind, details });
+  return pages.map(({ href, label, detailed }) => (
+    <a key={href} href={href} target="_blank" rel="noopener noreferrer" className="btn-icon" title={label} aria-label={label} data-testid={detailed ? 'metadata-details' : 'metadata'}>
+      {detailed ? <FileText size={16} strokeWidth={1.8} /> : <Info size={16} strokeWidth={1.8} />}
     </a>
-  );
+  ));
+}
+
+/** The page of the dataset, and the publisher's detailed description if there is one. */
+function metadataPages({ url, kind, details }: Metadata): { href: string; label: string; detailed: boolean }[] {
+  const onGeocat = url.includes('geocat.ch/');
+  const label = kind === 'search' ? t('Find metadata on geocat.ch') : kind === 'source' ? t('Source and license') : onGeocat ? t('Open the dataset on geocat.ch') : t('Open official metadata');
+  const main = { href: url, label, detailed: false };
+  if (!details) return [main];
+  const host = new URL(details).hostname.replace(/^www\./, '');
+  return [main, { href: details, label: host === 'geocat.ch' ? t('Open all metadata fields on geocat.ch') : t('Open detailed official metadata ({host})', { host }), detailed: true }];
 }
 
 function LayerRow({ layer, open, first, last }: { layer: Layer; open: boolean; first: boolean; last: boolean }) {
@@ -89,7 +99,7 @@ function LayerRow({ layer, open, first, last }: { layer: Layer; open: boolean; f
             {layer.name}
           </button>
         </div>
-        {layer.metadata && <MetadataLink {...layer.metadata} />}
+        {layer.metadata && <MetadataLinks {...layer.metadata} />}
         <IconButton icon={LocateFixed} label={t('Zoom to layer')} disabled={!layer.bbox} onClick={() => zoomToLayer(layer.id)} />
         <IconButton icon={Trash2} label={t('Remove layer')} onClick={() => removeLayer(layer.id)} />
       </div>
@@ -99,6 +109,9 @@ function LayerRow({ layer, open, first, last }: { layer: Layer; open: boolean; f
           <div className="text-xs text-soft" data-testid="origin">
             <span className="label">{t('Origin')}</span>
             {explain(layer.provenance).map((line) => <p key={line} className="[overflow-wrap:anywhere]">{line}</p>)}
+            {layer.metadata && metadataPages(layer.metadata).map(({ href, label }) => (
+              <p key={href}><a href={href} target="_blank" rel="noopener noreferrer" className="text-shoal underline [overflow-wrap:anywhere]">{label}</a></p>
+            ))}
           </div>
           <div className="flex items-end gap-2">
             <label className="flex-1">

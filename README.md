@@ -83,7 +83,7 @@ Every layer says what it is, in the chat answer and in the layer list:
 | Processed with AI | A model took part, an AI model wrote the code, or an input was already processed with AI |
 | Own data, Outside service | Your files, and addresses whose publisher the app does not know |
 
-For Python, the app recognizes AI by the packages the code uses and by calls to the segmentation backend. It cannot see into other code. The info button opens the publisher's metadata, or a search on geocat.ch if the publisher links none. Click the color swatch to set a color by eye, by RGB or by hex code, also for single categories.
+For Python, the app recognizes AI by the packages the code uses and by calls to the segmentation backend. It cannot see into other code. The info button opens the page of exactly this dataset on geocat.ch, the national catalogue. The document button beside it opens the detailed description by the publisher, such as the canton's own metadata page, or all fields of the geocat.ch entry if the publisher has no such page. The app finds the entry by layer name, download address or title. If no entry clearly belongs to the layer, the info button opens a search instead. Click the color swatch to set a color by eye, by RGB or by hex code, also for single categories.
 
 ## Geoservices of the Swiss cantons
 

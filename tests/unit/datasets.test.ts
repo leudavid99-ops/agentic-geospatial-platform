@@ -1,6 +1,7 @@
 import { describe, expect, it, test } from 'vitest';
 import { parseCommand } from '../../src/agent/commands.ts';
 import { distance, fit } from '../../src/geoservices/catalog.ts';
+import { detailsOf, likeness, pickRecord, type CatalogRecord } from '../../src/geoservices/geocat.ts';
 import { publishedMetadata, metadataOf } from '../../src/geoservices/metadata.ts';
 import { hexOf, parseHex, parseRgb } from '../../src/geo/color.ts';
 import { badgeOf, beginRun, derivedFrom, endRun, markAi, selectedFrom, usualProvenance } from '../../src/geo/provenance.ts';
@@ -57,13 +58,45 @@ describe('official datasets', () => {
 });
 
 test('metadata links', () => {
-  expect(publishedMetadata('http://www.geocat.ch/geonetwork/srv/ger/csw?service=CSW&request=GetRecordById&id=3d30-6b')?.url).toBe('https://www.geocat.ch/geonetwork/srv/ger/catalog.search#/metadata/3d30-6b');
+  expect(publishedMetadata('http://www.geocat.ch/geonetwork/srv/ger/csw?service=CSW&request=GetRecordById&id=3d30-6b')?.url).toBe('https://www.geocat.ch/datahub/dataset/3d30-6b');
   expect(publishedMetadata('https://wfs.geodienste.ch/x', '', 'https://geodienste.ch/db/gefahrenkarten_v1_3_0/deu')?.url).toBe('https://www.geodienste.ch/services/gefahrenkarten/info');
   expect(publishedMetadata('https://wmts.geo.admin.ch/EPSG/3857/1.0.0/WMTSCapabilities.xml')).toBeNull();
   expect(publishedMetadata('https://metadata.geoportal.ch')).toBeNull();
   const layer = { service: 'WMS', url: 'https://x.ch', name: 'a', title: 'Wald & Weide', owner: 'KT_BS', bbox: null, legend: null } as const;
   expect(metadataOf(layer)).toMatchObject({ kind: 'search', url: expect.stringContaining('any=Wald%20%26%20Weide') as string });
   expect(metadataOf({ ...layer, owner: 'example.org' })).toBeNull();
+});
+
+describe('the entry of a dataset in the national catalogue', () => {
+  const layer = (owner: string, title: string, name: string, url = 'https://x.ch') => ({ service: 'WMS', url, name, title, owner, bbox: null, legend: null }) as const;
+  const entry = (uuid: string, title: string, more: Partial<CatalogRecord> = {}, url = '', name = ''): CatalogRecord =>
+    ({ uuid, resourceTitleObject: { default: title }, link: [{ urlObject: { default: url }, nameObject: { default: name } }], ...more });
+  // As geocat.ch lists them.
+  const forest = 'https://api.geo.bs.ch/stac/v1/download/STWG/latest/shp';
+  const whole = entry('49a6d4ed-5c37-4ac7-98f8-ee498eec197b', 'Statische Waldgrenzen', { groupOwner: '24' }, forest);
+  const part = { groupOwner: '24', parentUuid: whole.uuid };
+  const records = [entry('changing', 'Statische Waldgrenze: laufende Änderung', part, forest), whole, entry('760f928a-e394-4397-aa59-ba71dcce9b49', 'Statische Waldgrenze', part, forest)];
+  it('finds the layer and the detailed page of its canton', () => {
+    const found = pickRecord(layer('KT_BS', 'Statische Waldgrenzen - Statische Waldgrenze', 'ch.bs.statische_waldgrenzen_stwg.statische_waldgrenze'), records)!;
+    expect(found.uuid).toBe('760f928a-e394-4397-aa59-ba71dcce9b49');
+    expect(detailsOf(found)).toBe('https://api.geo.bs.ch/geometa/v1/metadata_details/dataset/published/html/49a6d4ed-5c37-4ac7-98f8-ee498eec197b');
+    expect(detailsOf(whole)).toBe(detailsOf(found));
+  });
+  it('takes the whole dataset for a layer without an entry of its own', () => {
+    expect(pickRecord(layer('KT_BS', 'Beschriftung', 'ch.bs.statische_waldgrenzen_stwg.beschriftung'), records)).toBe(whole);
+  });
+  it('trusts layer names over titles, and guesses nothing', () => {
+    const vaud = entry('a', 'Forêts protectrices', {}, 'https://viageo.ch/catalogue/donnee/9952#orderAction', 'vd.foret_avalanche');
+    expect(pickRecord(layer('KT_VD', 'vd.foret_avalanche', 'vd.foret_avalanche'), [entry('b', 'Avalanche'), vaud])).toBe(vaud);
+    expect(detailsOf(vaud)).toBe('https://viageo.ch/catalogue/donnee/9952');
+    expect(pickRecord(layer('KT_BL', 'Wald', 'wald'), [entry('c', 'Waldstrassen')])).toBeNull();
+    expect(detailsOf(entry('d', 'Wald'))).toContain('geocat.ch/geonetwork/srv/ger/catalog.search#/metadata/d');
+  });
+  it('tells years apart', () => {
+    expect(likeness('Orthofoto 2022', 'Orthofoto 2023')).toBe(0);
+    expect(likeness('Waldgebiete Kt SG', 'Waldgebiete')).toBe(1);
+    expect(likeness('Fruchtfolgeflächen (2.2)', 'Fruchtfolgeflächen')).toBe(1);
+  });
 });
 
 test('colors by hex code and by RGB', () => {

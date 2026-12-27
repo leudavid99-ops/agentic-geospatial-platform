@@ -7,8 +7,9 @@ import type { Area } from '../geo/tools.ts';
 import { t } from '../i18n.ts';
 import { addTiles, addVector, patchLayer, removeBackground } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
-import type { BBox, Provenance, TileLayer, TileSource, VectorLayer } from '../types.ts';
+import type { BBox, Metadata, Provenance, TileLayer, TileSource, VectorLayer } from '../types.ts';
 import { loadCatalog } from './catalog.ts';
+import { lookUp } from './geocat.ts';
 import { metadataOf } from './metadata.ts';
 import { wmsCrs, wmtsGrid } from './ows.ts';
 import { creditOf, ownerBox, ownerName } from './owners.ts';
@@ -75,7 +76,7 @@ export async function addServiceMap(l: ServiceLayer, { background, target, signa
     name: layerTitle(l), source, background, key: layerKey(l), legend: l.legend, bbox: bbox ?? (l.owner.startsWith('KT_') && !background ? ownerBox(l.owner) : null),
     attribution: `© ${creditOf(l)}`, metadata: metadataOf(l), provenance: provenanceOf(l),
   });
-  if (!l.metadata) void describe(layer.id, l);
+  void describe(l).then((metadata) => metadata && patchLayer(layer.id, { metadata }));
   if (move) fitBounds(home);
   await settled();
 
@@ -100,10 +101,12 @@ export async function addServiceMap(l: ServiceLayer, { background, target, signa
   return { layer, note };
 }
 
-/** The ready-made backgrounds are not linked to the catalogue, so their description is looked up once they are on the map. */
-async function describe(id: string, l: ServiceLayer): Promise<void> {
-  const same = (await loadCatalog().catch(() => [])).find((e) => e.owner === l.owner && e.name === l.name && e.metadata);
-  if (same?.metadata) patchLayer(id, { metadata: same.metadata });
+/** Finds the page of exactly this dataset. That takes a moment, so the layer does not wait for it. Null leaves the link it has. */
+async function describe(l: ServiceLayer): Promise<Metadata | null> {
+  if (!isPublicBody(l.owner)) return null;
+  // The ready-made backgrounds are not linked to the catalogue.
+  const metadata = l.metadata ?? (await loadCatalog().catch(() => [])).find((e) => e.owner === l.owner && e.name === l.name && e.metadata)?.metadata ?? null;
+  return (await lookUp({ ...l, metadata }).catch(() => null)) ?? metadata;
 }
 
 const provenanceOf = (l: ServiceLayer): Provenance => ({ kind: isPublicBody(l.owner) ? 'official' : 'external', publisher: creditOf(l) });
@@ -121,10 +124,16 @@ export async function addServiceData(l: ServiceLayer, { area, signal, onProgress
 }): Promise<{ layer: VectorLayer; note: string }> {
   const name = place ? `${l.title}, ${place}` : layerTitle(l);
   const style = { color: COLORS[color++ % COLORS.length]!, lineWidth: 1.2, fillOpacity: 0.4 };
-  let added = false;
+  let added: VectorLayer | null = null;
+  let metadata = metadataOf(l);
+  void describe(l).then((m) => {
+    if (!m) return;
+    metadata = m;
+    if (added) patchLayer(added.id, { metadata: m });
+  });
   const show = (features: Feature[], partial = true) => {
-    const layer = addVector({ type: 'FeatureCollection', features }, { name, origin: 'service', metadata: metadataOf(l), provenance: { ...provenanceOf(l), partial }, ...(added ? {} : { style }) });
-    added = true;
+    const layer = addVector({ type: 'FeatureCollection', features }, { name, origin: 'service', metadata, provenance: { ...provenanceOf(l), partial }, ...(added ? {} : { style }) });
+    added = layer;
     return layer;
   };
   const { features, note } = await loadWfs(l, area, {
