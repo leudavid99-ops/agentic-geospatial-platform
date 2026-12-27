@@ -1,4 +1,5 @@
 import { lastError } from '../store/console.ts';
+import { badgeOf } from '../geo/provenance.ts';
 import { allLayers } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
 import { useWorkspace } from '../store/workspace.ts';
@@ -55,7 +56,7 @@ export function workspaceContext(): string {
       const sample: unknown = l.data.features.find((x) => x.properties?.[f.name] != null)?.properties?.[f.name];
       return `${f.name} ${f.type}${sample == null ? '' : ` e.g. ${clip(JSON.stringify(sample), 40)}`}`;
     });
-    return `- "${l.name}" (SQL table ${l.table}, ${l.data.features.length} ${l.geometryTypes.join('/') || 'empty'} features): ${fields.join('; ') || 'no attributes'}`;
+    return `- "${l.name}" (SQL table ${l.table}, ${l.data.features.length} ${l.geometryTypes.join('/') || 'empty'} features, ${badgeOf(l.provenance)}): ${fields.join('; ') || 'no attributes'}`;
   });
   const error = lastError();
   return [

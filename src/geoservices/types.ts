@@ -1,4 +1,4 @@
-import type { BBox } from '../types.ts';
+import type { BBox, Metadata } from '../types.ts';
 
 export type ServiceType = 'WMS' | 'WMTS' | 'WFS';
 
@@ -14,4 +14,5 @@ export interface ServiceLayer {
   owner: string;
   bbox: BBox | null;
   legend: string | null;
+  metadata?: Metadata | null;
 }

@@ -25,8 +25,8 @@ describe('requests for geoservices', () => {
   ])('%s', (text, args) => expect(call(text)).toEqual([{ name: 'add_geoservice', args }]));
 
   it('leaves other requests about cantons alone', () => {
-    expect(call('Gebäude im Kanton Zug')).toEqual([{ name: 'load_osm', args: { kind: 'buildings', area: 'Zug' } }]);
-    expect(call('Zeige die Grenze vom Kanton Zürich')).toEqual([{ name: 'load_boundary', args: { place: 'Zürich' } }]);
+    expect(call('Gebäude im Kanton Zug')).toEqual([{ name: 'load_osm', args: { kind: 'buildings', area: 'Kanton Zug' } }]);
+    expect(call('Zeige die Grenze vom Kanton Zürich')).toEqual([{ name: 'load_boundary', args: { place: 'Kanton Zürich' } }]);
     expect(call('Zeige ein Luftbild hier')).toMatchObject([{ name: 'load_satellite' }]);
     expect(call('Zeige Kanton Zürich')).toMatchObject([{ name: 'zoom_to' }]);
   });

@@ -336,6 +336,47 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
   },
 
   /** Services of cantons that answered when this was written. */
+  async datasets({ page }) {
+    // The canton counts, not the part of it that the map shows.
+    let r = await ask(page, 'Zoome auf Basel SBB');
+    r = await ask(page, 'Lade und zeige alle Gebäude im Kanton Basel-Stadt in die Karte');
+    assert.deepEqual(r.steps, ['done'], r.text);
+    assert.match(r.text, /3\d,\d{3} objects/);
+    await shoot(page, 'datasets-buildings');
+
+    r = await ask(page, 'Lade alle FFF in Winterthur im Kanton Zürich.');
+    assert.deepEqual(r.steps, ['done'], r.text);
+    assert((await layerNames(page))[0].startsWith('Fruchtfolgeflächen'), String(await layerNames(page)));
+    const row = page.getByTestId('layer').first();
+    assert.match(await row.getByTestId('metadata').getAttribute('href'), /^https:\/\/\S+/);
+
+    // Official data is marked as such, and results are not.
+    const kinds = () => page.getByTestId('layer').getByTestId('provenance').evaluateAll((all) => all.map((x) => x.dataset.kind));
+    assert.deepEqual(await kinds(), ['official', 'open']);
+    // Colors by RGB and by hex code.
+    await row.getByRole('button', { name: 'Change color' }).click();
+    const panel = page.getByTestId('color-panel');
+    await panel.getByLabel('Hex code').fill('#c81e1e');
+    assert.equal(await panel.getByLabel('Red').inputValue(), '200');
+    await panel.getByLabel('Green').fill('130');
+    assert.equal(await panel.getByLabel('Hex code').inputValue(), '#c8821e');
+    await page.waitForTimeout(1500);
+    await shoot(page, 'datasets-color');
+
+    r = await ask(page, 'Lade die Gemeinden vom Kanton Zürich, dann puffere sie um 100 m');
+    assert.deepEqual(r.steps, ['done', 'done'], r.text);
+    assert.deepEqual(await kinds(), ['processed', 'official', 'official', 'open']);
+    assert.match(await page.getByTestId('origin').innerText(), /without an AI model/);
+    await shoot(page, 'datasets-origin');
+
+    // Nothing is loaded when nothing fits. The person chooses.
+    const before = await layerNames(page);
+    r = await ask(page, 'Lade denkmalgeschützte Gebäude im Kanton Basel-Stadt');
+    assert.deepEqual(r.steps, ['error'], r.text);
+    assert.deepEqual(await layerNames(page), before);
+    await page.getByTestId('choices').last().getByRole('button').first().waitFor();
+    await shoot(page, 'datasets-choices');
+  },
   async geoservices({ page }) {
     const basemap = page.getByLabel('Basemap');
     const names = () => layerNames(page);
@@ -377,7 +418,7 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     await page.getByLabel('Topic').fill('Haltestellen');
     await page.getByLabel('Type').selectOption('WFS');
     const row = page.getByTestId('services').locator('li', { hasText: 'Haltestellen' }).first();
-    await row.getByRole('button', { name: 'Load data in view' }).click({ timeout: 30_000 });
+    await row.getByRole('button', { name: 'Load data', exact: true }).click({ timeout: 30_000 });
     await has(page, 'Haltestellen, Schwyz');
     await shoot(page, 'geo-panel');
 

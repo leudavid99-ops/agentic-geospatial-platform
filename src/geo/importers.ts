@@ -35,19 +35,21 @@ export async function importData(source: File | string): Promise<{ name: string;
   if (!kind) {
     throw new Error(`${path} is not a supported type. Use GeoJSON, GeoParquet, CSV, GeoTIFF or a zipped Shapefile.`);
   }
+  // A file from the web is not the person's own.
+  const from = typeof source === 'string' ? { provenance: { kind: 'external' as const, publisher: new URL(source, location.href).host } } : {};
   let note: string | null = null;
   if (kind === 'tiff') {
     await addRasterSource(
       typeof source === 'string'
         ? { type: 'cog', urls: [source], ...(needsSigning(source) ? { sign: 'planetary-computer' as const } : {}) }
         : { type: 'file', file: source },
-      { name, bands: null, style: {} }, 'file',
+      { name, bands: null, style: {} }, 'file', from,
     );
   } else if (kind === 'parquet' || kind === 'csv') {
     const { readTable, resultFeatures } = await import('../engine/sql/duckdb.ts');
     const table = await readTable(source, kind);
     note = table.note;
-    addVector({ type: 'FeatureCollection', features: resultFeatures(table.result) }, { name, origin: 'file' });
+    addVector({ type: 'FeatureCollection', features: resultFeatures(table.result) }, { name, origin: 'file', ...from });
   } else {
     const file = typeof source === 'string' ? await download(source) : source;
     if (kind === 'geojson') {
@@ -57,14 +59,14 @@ export async function importData(source: File | string): Promise<{ name: string;
       } catch {
         throw new Error(`${path} is not valid JSON.`);
       }
-      addVector(data, { name, origin: 'file' });
+      addVector(data, { name, origin: 'file', ...from });
     } else {
       const { default: shp } = await import('shpjs');
       const parsed = (await shp(await file.arrayBuffer())) as (FeatureCollection<Geometry> & { fileName?: string }) | (FeatureCollection<Geometry> & { fileName?: string })[];
       const parts = [parsed].flat();
       if (!parts.length) throw new Error(`${path} has no .shp file inside.`);
       for (const part of parts) {
-        addVector(part, { name: parts.length > 1 ? baseName(part.fileName ?? name) : name, origin: 'file' });
+        addVector(part, { name: parts.length > 1 ? baseName(part.fileName ?? name) : name, origin: 'file', ...from });
       }
     }
   }

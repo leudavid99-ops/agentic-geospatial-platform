@@ -1,3 +1,4 @@
+import { markAi } from '../geo/provenance.ts';
 import { useSettings } from '../store/settings.ts';
 
 export const BACKEND_OFFLINE =
@@ -21,6 +22,7 @@ export async function backendHealth(): Promise<BackendHealth | null> {
 export const backendAvailable = async () => (await backendHealth()) !== null;
 
 export async function callBackend(path: string, payload: unknown): Promise<unknown> {
+  if (/^\/*(segment|detect)\b/.test(path)) markAi();
   let r: Response;
   try {
     r = await fetch(`${base()}/${path.replace(/^\/+/, '')}`, {

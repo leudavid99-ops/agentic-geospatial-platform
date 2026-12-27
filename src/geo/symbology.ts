@@ -11,13 +11,16 @@ export type Symbology =
   | { type: 'numeric'; field: string; min: number; max: number; stops: [number, string][] }
   | { type: 'category'; field: string; entries: LegendEntry[]; other: string };
 
+/** Key in `style.colors` for all values without a color of their own. */
+export const OTHER = '\u0000other';
+
 const cache = new WeakMap<object, Map<string, Symbology>>();
 
 /** Works out how a layer is coloured. The map, the legend and deck.gl all read this. */
 export function symbologyOf(layer: VectorLayer): Symbology {
-  const { colorBy, color, ramp } = layer.style;
+  const { colorBy, color, ramp, colors = {} } = layer.style;
   if (!colorBy) return { type: 'single', color };
-  const key = `${colorBy}|${ramp}|${color}`;
+  const key = `${colorBy}|${ramp}|${color}|${JSON.stringify(colors)}`;
   let byKey = cache.get(layer.data);
   if (!byKey) cache.set(layer.data, (byKey = new Map()));
   const hit = byKey.get(key);
@@ -29,11 +32,11 @@ export function symbologyOf(layer: VectorLayer): Symbology {
   if (present.length > 0 && present.every((v) => typeof v === 'number' && Number.isFinite(v))) {
     const sorted = Float64Array.from(present as number[]).sort();
     const q = (p: number) => sorted[Math.round(p * (sorted.length - 1))]!;
-    const colors = RAMPS[ramp];
+    const steps = RAMPS[ramp];
     // Quantile stops keep skewed fields such as population readable.
     const stops: [number, string][] = [];
-    colors.forEach((c, i) => {
-      const at = q(i / (colors.length - 1));
+    steps.forEach((c, i) => {
+      const at = q(i / (steps.length - 1));
       const last = stops.at(-1);
       if (last && at <= last[0]) last[1] = c;
       else stops.push([at, c]);
@@ -46,8 +49,8 @@ export function symbologyOf(layer: VectorLayer): Symbology {
     result = {
       type: 'category',
       field: colorBy,
-      entries: top.map(([label], i) => ({ label, color: CATEGORICAL[i]! })),
-      other: '#7d929b',
+      entries: top.map(([label], i) => ({ label, color: colors[label] ?? CATEGORICAL[i]! })),
+      other: colors[OTHER] ?? '#7d929b',
     };
   }
   byKey.set(key, result);

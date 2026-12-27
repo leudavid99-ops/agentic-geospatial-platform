@@ -2,9 +2,10 @@ import { create } from 'zustand';
 import {
   assertLonLat, bboxOf, fieldsOf, geometryTypesOf, tableName, toFeatureCollection, unique,
 } from '../geo/features.ts';
+import { usualProvenance } from '../geo/provenance.ts';
 import { CATEGORICAL } from '../geo/ramps.ts';
 import type {
-  BBox, Layer, RasterLayer, RasterSource, RasterStyle, TileLayer, VectorLayer, VectorStyle,
+  BBox, Layer, RasterLayer, RasterSource, RasterStyle, TileLayer, VectorLayer, VectorStyle, Metadata, Provenance,
 } from '../types.ts';
 
 interface LayerState {
@@ -63,6 +64,8 @@ export function addVector(
     origin: Layer['origin'];
     style?: Partial<VectorStyle>;
     replace?: boolean;
+    metadata?: Metadata | null;
+    provenance?: Provenance;
   },
 ): VectorLayer {
   const data = toFeatureCollection(input);
@@ -87,6 +90,8 @@ export function addVector(
     opacity: old?.opacity ?? 1,
     bbox,
     origin: opts.origin,
+    metadata: opts.metadata ?? null,
+    provenance: opts.provenance ?? usualProvenance(opts.origin),
     data,
     version: (old?.version ?? 0) + 1,
     fields,
@@ -103,6 +108,8 @@ export function addRaster(opts: {
   source: RasterSource;
   style: RasterStyle;
   bbox: BBox | null;
+  metadata?: Metadata | null;
+  provenance?: Provenance;
 }): RasterLayer {
   const found = get().layers.find((l) => l.name === opts.name);
   const old = found?.kind === 'raster' ? found : undefined;
@@ -115,6 +122,8 @@ export function addRaster(opts: {
     opacity: old?.opacity ?? 1,
     bbox: opts.bbox,
     origin: opts.origin,
+    metadata: opts.metadata ?? null,
+    provenance: opts.provenance ?? usualProvenance(opts.origin),
     source: opts.source,
     style: opts.style,
     version: (old?.version ?? 0) + 1,
@@ -124,7 +133,7 @@ export function addRaster(opts: {
 }
 
 /** Adds a map from a WMS or WMTS. A new background takes the place of the old one. */
-export function addTiles(opts: Pick<TileLayer, 'name' | 'source' | 'bbox' | 'background' | 'key' | 'attribution' | 'legend'>): TileLayer {
+export function addTiles(opts: Pick<TileLayer, 'name' | 'source' | 'bbox' | 'background' | 'key' | 'attribution' | 'legend' | 'metadata' | 'provenance'>): TileLayer {
   const same = get().layers.find((l) => l.kind === 'tiles' && l.key === opts.key);
   for (const l of get().layers) if (l === same || (opts.background && isBackground(l))) removeLayer(l.id);
   const layer: TileLayer = {
@@ -137,7 +146,7 @@ export function removeBackground(): void {
   for (const l of get().layers) if (isBackground(l)) removeLayer(l.id);
 }
 
-export function patchLayer(id: string, patch: { visible?: boolean; opacity?: number }): void {
+export function patchLayer(id: string, patch: { visible?: boolean; opacity?: number; metadata?: Metadata }): void {
   set((s) => ({ layers: s.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) }));
 }
 export function patchVectorStyle(id: string, style: Partial<VectorStyle>): void {

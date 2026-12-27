@@ -3,7 +3,7 @@ import * as turf from '@turf/turf';
 import type { Feature, Polygon, Position } from 'geojson';
 import { PbfReader } from 'pbf';
 import { Pace } from '../geo/pace.ts';
-import { AreaTest, cut, unionAll, type Area } from '../geo/tools.ts';
+import { AreaTest, cut, overlay, unionAll, type Area } from '../geo/tools.ts';
 import type { BBox } from '../types.ts';
 import { getLanguage, t } from '../i18n.ts';
 import type { OsmKind } from './osmKinds.ts';
@@ -151,8 +151,13 @@ export class Stitcher {
     for (const feature of incoming) {
       const piece: Piece = { feature, box: turf.bbox(feature) as BBox, tile: key };
       this.pieces = this.pieces.filter((old) => {
-        if (old.tile === key || !sameShape(piece, old)) return true;
-        const merged = unionAll([old.feature, piece.feature]);
+        if (old.tile === key) return true;
+        let merged: Area | null = null;
+        try {
+          if (sameShape(piece, old)) merged = unionAll([old.feature, piece.feature]);
+        } catch {
+          // Two halves next to each other are better than no data at all.
+        }
         if (!merged) return true;
         piece.feature = { ...merged, properties: old.feature.properties };
         piece.box = turf.bbox(merged) as BBox;
@@ -167,7 +172,7 @@ export class Stitcher {
 /** Tiles share one grid, so pieces of one shape overlap by the tile buffer and neighbours do not. */
 function sameShape(a: Piece, b: Piece): boolean {
   if (a.box[0] > b.box[2] || b.box[0] > a.box[2] || a.box[1] > b.box[3] || b.box[1] > a.box[3]) return false;
-  const shared = turf.intersect(turf.featureCollection([a.feature, b.feature]));
+  const shared = overlay('intersect', [a.feature, b.feature]);
   return !!shared && turf.area(shared) > 1.5;
 }
 
@@ -210,7 +215,8 @@ export async function loadOsm(kind: OsmKind, bbox: BBox, area: Area, o: {
       for (let attempt = 0; attempt < 3 && !data; attempt++) {
         o.signal.throwIfAborted();
         try {
-          const r = await fetch(address, { signal: o.signal });
+          // Without a limit, one tile that never arrives would hold up everything.
+          const r = await fetch(address, { signal: AbortSignal.any([o.signal, AbortSignal.timeout(20_000)]) });
           if (r.status === 404 || r.status === 204) break;
           if (r.ok) data = await r.arrayBuffer();
         } catch {

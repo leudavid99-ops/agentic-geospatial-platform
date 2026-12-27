@@ -4,7 +4,7 @@ import { rasterStyle } from '../geo/rasterStyle.ts';
 import { needsSigning } from '../stac/sign.ts';
 import { CATALOGS, searchItems, type CatalogId } from '../stac/stac.ts';
 import { addRaster, addVector, findLayer, patchLayer, removeLayer } from '../store/layers.ts';
-import type { BBox, Layer, RasterSource, RasterStyle, VectorStyle } from '../types.ts';
+import type { BBox, Layer, Metadata, Provenance, RasterSource, RasterStyle, VectorStyle } from '../types.ts';
 import { backendAvailable, callBackend } from './backend.ts';
 
 interface CogRequest {
@@ -29,14 +29,15 @@ function finish(layer: Layer, o: { opacity?: number | null; zoom?: boolean }): v
 
 /** Opens the image before adding it, so a bad URL or band is an error and not an empty layer. */
 export async function addRasterSource(
-  source: RasterSource, o: Omit<CogRequest, 'urls'>, origin: Origin,
+  source: RasterSource, o: Omit<CogRequest, 'urls'>, origin: Origin, about: { metadata?: Metadata; provenance?: Provenance } = {},
 ): Promise<void> {
   const raster = await openRaster(source);
   const style = rasterStyle(raster.bandCount, o.style, { bands: o.bands });
   checkBands(raster, style.bands);
-  finish(addRaster({ name: o.name, origin, source, style, bbox: raster.bbox }), o);
+  finish(addRaster({ name: o.name, origin, source, style, bbox: raster.bbox, ...about }), o);
 }
-export const addCog = (r: CogRequest, origin: Origin) => addRasterSource(cogSource(r.urls), r, origin);
+const hostOf = (url: string | undefined) => (url && URL.canParse(url) ? new URL(url).host : undefined);
+export const addCog = (r: CogRequest, origin: Origin) => addRasterSource(cogSource(r.urls), r, origin, { provenance: { kind: 'external', publisher: hostOf(r.urls[0]) } });
 
 export function zoomTo(p: { layer?: string; bbox?: BBox }): void {
   if (p.bbox) fitBounds(p.bbox);

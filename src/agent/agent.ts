@@ -6,8 +6,8 @@ import { getLanguage, t } from '../i18n.ts';
 import { findLayer, useLayers } from '../store/layers.ts';
 import { useSettings } from '../store/settings.ts';
 import { errorText, openPanel } from '../store/workspace.ts';
-import type { Language, Layer } from '../types.ts';
-import { actionByName, ACTIONS, type ActionContext, type StepUpdate } from './actions.ts';
+import type { Language, Layer, Provenance } from '../types.ts';
+import { actionByName, ACTIONS, Unsure, type ActionContext, type Choice, type Result, type StepUpdate } from './actions.ts';
 import { parseCommand, type Call } from './commands.ts';
 
 export interface Step extends StepUpdate {
@@ -15,6 +15,10 @@ export interface Step extends StepUpdate {
   label: string;
   status: 'running' | 'confirm' | 'done' | 'error' | 'stopped';
   code?: { language: Language; code: string };
+  /** Origin of the layers this step added. */
+  made?: { name: string; provenance: Provenance }[];
+  /** Other datasets the person can pick. */
+  choices?: Choice[];
 }
 export interface Message {
   id: number;
@@ -46,11 +50,16 @@ const patchStep = (message: number, step: number, p: Partial<Step>) =>
 /** The person's answer to "Run this code?". */
 export const answerStep = (id: number, yes: boolean) => answers.get(id)?.(yes);
 
-type Task = (c: ActionContext) => Promise<{ text: string; data: unknown }>;
+type Task = (c: ActionContext) => Promise<Result>;
 /** Runs one action as a visible step. Throws after marking the step as failed. */
 async function runStep(message: number, label: string, task: Task, signal: AbortSignal): Promise<unknown> {
   const id = nextId++;
+  let over = false;
   const patch = (p: Partial<Step>) => patchStep(message, id, p);
+  // Work that runs on for a moment after an error must not write over the message.
+  const update = (p: StepUpdate) => {
+    if (!over) patch(p);
+  };
   patchMessage(message, (m) => ({ steps: [...m.steps, { id, label, status: 'running' }] }));
   const confirm = (language: Language, code: string) => new Promise<boolean>((resolve) => {
     const finish = (yes: boolean) => {
@@ -66,14 +75,19 @@ async function runStep(message: number, label: string, task: Task, signal: Abort
   });
   try {
     signal.throwIfAborted();
-    const newest = useLayers.getState().layers[0]?.id;
-    const { text, data } = await task({ signal, update: patch, confirm });
-    const top = useLayers.getState().layers[0];
-    patch({ status: 'done', detail: text, fraction: null, ...(top && top.id !== newest ? { layer: top.name } : {}) });
+    const { layers: old } = useLayers.getState();
+    const newest = old[0]?.id;
+    const { text, data, choices } = await task({ signal, update, confirm });
+    const { layers } = useLayers.getState();
+    const top = layers[0];
+    const made = layers.filter((l) => !old.some((x) => x.id === l.id && x.version === l.version)).map(({ name, provenance }) => ({ name, provenance }));
+    over = true;
+    patch({ status: 'done', detail: text, fraction: null, choices, made, ...(top && top.id !== newest ? { layer: top.name } : {}) });
     return data;
   } catch (e) {
+    over = true;
     if (signal.aborted) patch({ status: 'stopped', fraction: null });
-    else patch({ status: 'error', detail: errorText(e), fraction: null });
+    else patch({ status: 'error', detail: errorText(e), fraction: null, ...(e instanceof Unsure ? { choices: e.choices } : {}) });
     throw e;
   }
 }
@@ -119,6 +133,9 @@ export async function ask(text: string): Promise<void> {
   const { model } = useSettings.getState();
   await answer(question, model ? (id, signal) => withModel(id, question, history, signal) : (id, signal) => withCommands(id, question, signal));
 }
+
+/** Loads a dataset the person picked from the suggestions. */
+export const choose = (c: Choice) => answer(c.label, async (id, signal) => void (await runCall(id, c, signal)));
 
 async function withCommands(id: number, question: string, signal: AbortSignal): Promise<void> {
   const parsed = parseCommand(question);

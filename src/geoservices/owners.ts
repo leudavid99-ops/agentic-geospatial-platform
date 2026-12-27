@@ -20,6 +20,10 @@ export const OWNER_IDS = OWNERS.map(([id]) => id);
 export const CANTONS = OWNER_IDS.filter((id) => id.startsWith('KT_'));
 export const ownerName = (id: string) => OWNERS.find(([x]) => x === id)?.[1] ?? id;
 
+const CITY_CANTON: Record<string, string> = { Bern: 'BE', Emmen: 'LU', Geneve: 'GE', Koeniz: 'BE', Lausanne: 'VD', Luzern: 'LU', Pully: 'VD', Winterthur: 'ZH', Zuerich: 'ZH', Zug: 'ZG' };
+/** The canton a city that publishes its own data lies in. */
+export const cantonOfCity = (id: string) => (id.startsWith('CITY_') ? `KT_${CITY_CANTON[id.slice(5)]}` : null);
+
 /** Boxes around the cantons, to move the map there. */
 const BOXES: Record<string, BBox> = {
   AG: [7.71, 47.14, 8.46, 47.62], AI: [9.31, 47.23, 9.62, 47.44], AR: [9.19, 47.25, 9.63, 47.47], BE: [6.86, 46.33, 8.46, 47.35],
@@ -37,20 +41,47 @@ export const creditOf = (l: { owner: string; url: string; name: string }) =>
   l.name.startsWith('ch.swisstopo.') ? 'swisstopo' : l.owner.startsWith('KT_') ? `${t('Canton of')} ${ownerName(l.owner)}` : l.owner ? ownerName(l.owner) : new URL(l.url).host;
 
 const NAMES = OWNERS.flatMap(([id, ...names]) => names.map((name) => ({ id, key: fold(name) }))).sort((a, b) => b.key.length - a.key.length);
+/** "Zürcher Gemeinden" means the canton of Zurich. */
+const ADJECTIVES: Record<string, string> = {
+  zurcher: 'KT_ZH', zuercher: 'KT_ZH', berner: 'KT_BE', luzerner: 'KT_LU', urner: 'KT_UR', schwyzer: 'KT_SZ', obwaldner: 'KT_OW', nidwaldner: 'KT_NW', glarner: 'KT_GL', zuger: 'KT_ZG',
+  freiburger: 'KT_FR', solothurner: 'KT_SO', basler: 'KT_BS', baselbieter: 'KT_BL', schaffhauser: 'KT_SH', galler: 'KT_SG', bundner: 'KT_GR', aargauer: 'KT_AG', thurgauer: 'KT_TG',
+  tessiner: 'KT_TI', waadtlander: 'KT_VD', walliser: 'KT_VS', neuenburger: 'KT_NE', genfer: 'KT_GE',
+};
+export function adjectiveIn(text: string): string | null {
+  for (const w of fold(text).split(/[^a-z]+/)) if (ADJECTIVES[w]) return ADJECTIVES[w];
+  return null;
+}
+/** The publisher's name as it stands in the text. */
+export function ownerWordIn(text: string): string | null {
+  const id = ownerIn(text);
+  const names = OWNERS.find(([x]) => x === id)?.slice(1).toSorted((a, b) => b.length - a.length) ?? [];
+  return names.find((n) => fold(text).includes(fold(n))) ?? null;
+}
+/** The canton's name in the official language of OpenStreetMap, for the place search. */
+const LOCAL: Record<string, string> = { KT_FR: 'Fribourg', KT_GE: 'Genève', KT_NE: 'Neuchâtel', KT_TI: 'Ticino', KT_VD: 'Vaud', KT_VS: 'Valais' };
+export const localName = (id: string) => LOCAL[id] ?? ownerName(id);
+
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const CODE = /(?:\S\s+|\b(?:im|in|vom|von|for|of)\s+)([A-Z]{2})[\s.!?]*$/;
 
 /** Finds "Kanton Zürich", "Stadt Bern", "ZH" or "canton of Vaud" in a text. */
 export function ownerIn(text: string): string | null {
   const key = fold(text);
   for (const { id, key: name } of NAMES) if (new RegExp(`(^|[^a-z])${escape(name)}($|[^a-z])`).test(key)) return id;
+  // "FFF BS", "Nutzungsplanung im BL"
+  const short = CODE.exec(text)?.[1];
+  if (short && OWNER_IDS.includes(`KT_${short}`)) return `KT_${short}`;
   const code = /\b(?:Kanton|Kt\.?|canton)\s+([A-Z]{2})\b/.exec(text)?.[1] ?? /^\s*(?:KT_)?([A-Z]{2})\s*$/.exec(text)?.[1];
   return code && OWNER_IDS.includes(`KT_${code}`) ? `KT_${code}` : null;
 }
 /** The same text without the publisher's name, which leaves the subject. */
 export function withoutOwner(text: string): string {
-  let rest = text;
+  const short = CODE.exec(text)?.[1];
+  let rest = short && OWNER_IDS.includes(`KT_${short}`) ? text.slice(0, text.lastIndexOf(short)) : text;
   for (const [, ...names] of OWNERS) for (const n of names) rest = rest.replace(new RegExp(`(^|[^\\p{L}])${escape(n)}(?=$|[^\\p{L}])`, 'giu'), '$1');
+  rest = rest.replace(/[\p{L}]+/gu, (w) => (ADJECTIVES[fold(w)] ? ' ' : w));
   return rest
-    .replace(/\b(im|in|vom|von|des|der|fur|für|of|the|for|from|du)?\s*\b(kantons?|kt\.?|cantons?|stadt|city)\b\s*([A-Z]{2}\b)?/gi, ' ')
+    .replace(/(?:(?<![\p{L}])(?:im|in|innerhalb|aus|vom|von|des|dem|der|den|ganzen?|gesamten?|fur|für|of|the|for|from|du)\s+)*\b(kantons?|kt\.?|cantons?|stadt|city)\b\s*([A-Z]{2}\b)?/giu, ' ')
     .replace(/\s+/g, ' ').trim();
 }

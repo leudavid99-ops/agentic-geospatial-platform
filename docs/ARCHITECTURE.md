@@ -30,6 +30,13 @@ GeoAI Workbench is a static web app. Everything in the core path runs in the bro
 4. Long work is split into small steps (`toolSteps` in `geo/tools.ts`). `geo/pace.ts` decides when to let the browser draw and how often to refresh the growing layer, based on how long drawing takes on this computer.
 5. The layers from before the message are kept, so Undo can restore them.
 
+## How a request finds its data
+
+1. `agent/commands.ts` brings a request into one form and splits off the place. A named place always sets the area. The map view counts only if no place is named.
+2. Known kinds such as buildings come from OpenStreetMap. Everything else is looked up in the catalogue by whole words, with abbreviations (FFF, KBS) and small spelling mistakes.
+3. `geoservices/find.ts` tries the canton first, then geodienste.ch and the Confederation. If nothing fits well, nothing is loaded and the chat offers choices.
+4. `geo/provenance.ts` records the origin of each new layer and passes it on to results. AI in an input marks everything made from it.
+
 ## How a geoservice becomes a layer
 
 1. `geoservices/catalog.ts` loads the weekly list of Swiss geoservices (Parquet, read with hyparquet) and searches it. `backgrounds.ts` holds the ready-made backgrounds, `ows.ts` reads the capabilities of any address.

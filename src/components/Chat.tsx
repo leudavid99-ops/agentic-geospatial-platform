@@ -3,7 +3,7 @@ import {
 } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
-import { answerStep, ask, clearChat, importAll, stopAgent, undo, useAgent, type Message, type Step } from '../agent/agent.ts';
+import { answerStep, ask, choose, clearChat, importAll, stopAgent, undo, useAgent, type Message, type Step } from '../agent/agent.ts';
 import { runCode } from '../engine/run.ts';
 import { ACCEPT } from '../geo/importers.ts';
 import { zoomToLayer } from '../geo/mapController.ts';
@@ -13,6 +13,7 @@ import { useSettings } from '../store/settings.ts';
 import { notify, openCode, openPanel, useWorkspace } from '../store/workspace.ts';
 import type { Language } from '../types.ts';
 import { insertCode } from './editorHandle.ts';
+import { ProvenanceBadge } from './ProvenanceBadge.tsx';
 import { IconButton } from './ui.tsx';
 
 /** What the assistant can do, as requests that work without a model. */
@@ -182,6 +183,19 @@ function StepRow({ step: s }: { step: Step }) {
           <p className={`whitespace-pre-wrap tabular-nums [overflow-wrap:anywhere] ${s.status === 'error' ? 'text-bad' : 'text-soft'}`} role={s.status === 'error' ? 'alert' : undefined}>
             {s.status === 'stopped' ? t('Stopped') : s.detail}
           </p>
+        )}
+        {!!s.made?.length && s.status === 'done' && (
+          <ul className="mt-1.5 space-y-1">
+            {s.made.map((l) => <li key={l.name} className="flex flex-wrap items-center gap-x-2 gap-y-1"><ProvenanceBadge provenance={l.provenance} />{s.made!.length > 1 && <span className="text-xs text-soft">{l.name}</span>}</li>)}
+          </ul>
+        )}
+        {!!s.choices?.length && s.status !== 'running' && (
+          <div className="mt-2" data-testid="choices">
+            {s.status === 'done' && <p className="mb-1 text-soft">{t('Not what you meant?')}</p>}
+            <div className="flex flex-col items-start gap-1.5">
+              {s.choices.map((c) => <button key={c.label} type="button" className="btn btn-line !h-auto max-w-full !py-1 text-left whitespace-normal" onClick={() => void choose(c)}>{c.label}</button>)}
+            </div>
+          </div>
         )}
         {s.status === 'running' && s.fraction != null && (
           <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-raised" role="progressbar" aria-label={s.label} aria-valuenow={Math.round(s.fraction * 100)}>

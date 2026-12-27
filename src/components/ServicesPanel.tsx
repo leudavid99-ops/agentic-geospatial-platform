@@ -39,7 +39,7 @@ export function ServicesPanel() {
     }
     setState({ busy: true });
     const timer = setTimeout(() => {
-      searchCatalog({ query: wanted, owner: owner || null, services: service ? [service] : undefined, near: owner ? undefined : useMap.getState().view.center })
+      searchCatalog({ query: wanted, owner: owner || null, services: service ? [service] : undefined, typing: true, near: owner ? undefined : useMap.getState().view.center })
         .then(({ hits, total }) => {
           if (!live) return;
           const rest = hits.filter((h) => !ready.some((r) => r.name === h.name));
@@ -113,7 +113,7 @@ export function ServicesPanel() {
       {state.error && <p className="p-3 text-bad" role="alert">{state.error}</p>}
       {state.busy && !rows.length && <p className="p-3 text-soft">{t('Searching')}</p>}
       {!state.busy && !state.error && !rows.length && <p className="p-3 text-soft">{t('Nothing found. Try another word, for example the one the canton uses itself.')}</p>}
-      <ul data-testid="services">{rows.map((l) => <Row key={layerKey(l)} layer={l} detail={rows.some((o) => o !== l && o.title === l.title && o.service === l.service)} />)}</ul>
+      <ul data-testid="services">{rows.map((l) => <Row key={layerKey(l)} layer={l} whole={!listed && owner.startsWith('KT_')} detail={rows.some((o) => o !== l && o.title === l.title && o.service === l.service)} />)}</ul>
       {total > rows.length && <p className="p-3 text-soft">{t('and {n} more', { n: (total - rows.length).toLocaleString(getLanguage()) })}</p>}
       {!listed && (
         <p className="p-3 text-xs text-soft">
@@ -125,7 +125,7 @@ export function ServicesPanel() {
 }
 
 /** `detail` tells layers with the same title apart by their technical name. */
-function Row({ layer, detail }: { layer: ServiceLayer; detail: boolean }) {
+function Row({ layer, detail, whole }: { layer: ServiceLayer; detail: boolean; whole: boolean }) {
   const [busy, setBusy] = useState('');
   const job = useRef<AbortController>(null);
   const active = useLayers((s) => s.layers.some((l) => l.kind === 'tiles' && l.key === layerKey(layer)));
@@ -142,7 +142,8 @@ function Row({ layer, detail }: { layer: ServiceLayer; detail: boolean }) {
   };
   const show = (background: boolean) => run((signal) => addServiceMap({ ...layer, bbox: layer.bbox ?? ownerBox(layer.owner) }, { background, signal }));
   const load = () => run((signal) => addServiceData(layer, {
-    area: viewPlace().area, signal,
+    // A chosen canton is loaded as a whole.
+    area: whole ? null : viewPlace().area, signal,
     onProgress: (n, total) => setBusy(total ? t('{n} of {total}', { n: n.toLocaleString(getLanguage()), total: total.toLocaleString(getLanguage()) }) : n.toLocaleString(getLanguage())),
   }));
   return (
@@ -154,7 +155,7 @@ function Row({ layer, detail }: { layer: ServiceLayer; detail: boolean }) {
         {busy ? (
           <><span className="text-xs text-soft tabular-nums">{busy}</span><button type="button" className="btn btn-line !px-2 !py-0.5 text-xs" onClick={() => job.current?.abort()}>{t('Stop')}</button></>
         ) : layer.service === 'WFS' ? (
-          <button type="button" className="btn btn-line !px-2 !py-0.5 text-xs" onClick={() => void load()}>{t('Load data in view')}</button>
+          <button type="button" className="btn btn-line !px-2 !py-0.5 text-xs" onClick={() => void load()}>{whole ? t('Load data') : t('Load data in view')}</button>
         ) : (
           <>
             <button type="button" className={`btn btn-line !px-2 !py-0.5 text-xs ${active ? '!text-shoal' : ''}`} onClick={() => void show(true)}>{t('Background')}</button>

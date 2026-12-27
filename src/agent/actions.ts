@@ -5,21 +5,22 @@ import { addRasterSource, zoomTo } from '../engine/bridge.ts';
 import { runCode } from '../engine/run.ts';
 import { fitBounds } from '../geo/mapController.ts';
 import { baseName, importData } from '../geo/importers.ts';
-import { addServiceData, addServiceMap, chooseBasemap } from '../geoservices/add.ts';
-import { findService } from '../geoservices/find.ts';
+import { addServiceData, addServiceMap, chooseBasemap, layerKey, NothingHere } from '../geoservices/add.ts';
+import { findService, type Hit, type Match, type Use } from '../geoservices/find.ts';
 import { ownerBox, ownerIn, ownerName } from '../geoservices/owners.ts';
-import { searchCatalog } from '../geoservices/catalog.ts';
+import { loadCatalog, searchCatalog } from '../geoservices/catalog.ts';
 import type { ServiceType } from '../geoservices/types.ts';
 import { applyTool, formatArea, formatLength, solid, TOOLS, type ToolId } from '../geo/tools.ts';
+import { selectedFrom } from '../geo/provenance.ts';
 import { getLanguage, t } from '../i18n.ts';
-import { COMPOSITES, compose, compositeName, DATASETS, searchItems, type CompositeId } from '../stac/stac.ts';
+import { COMPOSITES, compose, compositeName, DATASETS, aboutImage, searchItems, type CompositeId } from '../stac/stac.ts';
 import { useConsole } from '../store/console.ts';
 import { addVector, allLayers, findLayer, patchLayer, patchRasterStyle, patchVectorStyle, removeLayer } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
-import type { ConsoleEntry, Language, Layer, RampName, VectorLayer, VectorRenderer } from '../types.ts';
+import type { ConsoleEntry, Language, Layer, Metadata, RampName, VectorLayer, VectorRenderer } from '../types.ts';
 import { loadOsm } from './osm.ts';
 import { fold, kindById, kindsIn, OSM_KINDS } from './osmKinds.ts';
-import { resolvePlace, viewPlace } from './places.ts';
+import { cantonAt, resolvePlace, viewPlace, type Place } from './places.ts';
 
 export interface StepUpdate {
   label?: string;
@@ -29,6 +30,14 @@ export interface StepUpdate {
   /** Layer that a click on the step shows. */
   layer?: string;
 }
+/** Another thing the person can pick instead. */
+export interface Choice { label: string; name: string; args: Args }
+/** Thrown when several things could be meant, and the person has to say which. */
+export class Unsure extends Error {
+  constructor(message: string, readonly choices: Choice[]) {
+    super(message);
+  }
+}
 export interface ActionContext {
   signal: AbortSignal;
   update: (u: StepUpdate) => void;
@@ -36,6 +45,8 @@ export interface ActionContext {
   confirm: (language: Language, code: string) => Promise<boolean>;
 }
 type Args = Record<string, unknown>;
+const OSM_SOURCE: Metadata = { url: 'https://www.openstreetmap.org/copyright', kind: 'source' };
+export interface Result { text: string; data: unknown; choices?: Choice[] }
 export interface Action {
   name: string;
   description: string;
@@ -45,7 +56,7 @@ export interface Action {
   /** What the step is called while it runs. */
   label: (a: Args) => string;
   /** Returns the text for the person and the data for the model. */
-  run: (a: Args, c: ActionContext) => Promise<{ text: string; data: unknown }>;
+  run: (a: Args, c: ActionContext) => Promise<Result>;
 }
 
 /** Finds a field by name or by the everyday word for it. */
@@ -94,7 +105,7 @@ export function vectorInput(text: unknown): VectorLayer {
   if (/^(drawn|gezeichnet)/i.test(str(text)) && !findLayer(str(text))) {
     const { drawn } = useMap.getState();
     if (!drawn.length) throw new Error(t('Nothing is drawn yet. Draw a box or polygon on the map first.'));
-    return addVector({ type: 'FeatureCollection', features: structuredClone(drawn).map((f, i) => ({ ...f, properties: { id: i + 1 } })) }, { name: t('Drawn shapes'), origin: 'tool' });
+    return addVector({ type: 'FeatureCollection', features: structuredClone(drawn).map((f, i) => ({ ...f, properties: { id: i + 1 } })) }, { name: t('Drawn shapes'), origin: 'tool', provenance: { kind: 'own' } });
   }
   const layer = need(text);
   if (layer.kind === 'vector') return layer;
@@ -149,7 +160,7 @@ const code = (language: Language, label: string, description: string): Action =>
     const before = useConsole.getState().entries.at(-1)?.id ?? 0;
     const stop = () => void import('../engine/run.ts').then((m) => m.stopRun());
     c.signal.addEventListener('abort', stop, { once: true });
-    const ok = await runCode(language, str(a.code));
+    const ok = await runCode(language, str(a.code), true);
     c.signal.removeEventListener('abort', stop);
     c.signal.throwIfAborted();
     const output = outputSince(before);
@@ -204,7 +215,7 @@ export const ACTIONS: Action[] = [
       const style = { color: kind.color, radius: 5, lineWidth: kind.shape === 'line' ? 2 : 1, fillOpacity: 0.55 };
       let added = false;
       const show = (features: Feature[]) => {
-        const layer = addVector({ type: 'FeatureCollection', features }, { name, origin: 'osm', ...(added ? {} : { style }) });
+        const layer = addVector({ type: 'FeatureCollection', features }, { name, origin: 'osm', metadata: OSM_SOURCE, ...(added ? {} : { style }) });
         added = true;
         return layer;
       };
@@ -217,10 +228,11 @@ export const ACTIONS: Action[] = [
       if (!features.length) throw new Error(t('OpenStreetMap has no {kind} here.', { kind: t(kind.en) }));
       const layer = show(features);
       const sum = totals(layer.data);
+      const where = place.view && a.implied ? t('Only the map view, because no place was named.') : '';
       // Tiles split lines, so a number of lines would mean nothing.
       const size = kind.shape === 'line' ? formatLength(sum.length_m) : objects(sum.count);
       return {
-        text: [size, kind.shape === 'area' && kind.id !== 'buildings' ? formatArea(sum.area_m2) : '', note].filter(Boolean).join('. ').replace(/^(.*?)\. (?=[\d.,]+ (km²|ha|m²))/, '$1, '),
+        text: [size, kind.shape === 'area' && kind.id !== 'buildings' ? formatArea(sum.area_m2) : '', where, note].filter(Boolean).join('. ').replace(/^(.*?)\. (?=[\d.,]+ (km²|ha|m²))/, '$1, '),
         data: { ...about(layer), ...sum, ...(kind.shape === 'line' ? { remark: 'Lines are split into segments. Report the length, not the count.' } : {}), note },
       };
     },
@@ -257,7 +269,7 @@ export const ACTIONS: Action[] = [
       const { source, style } = compose(item, dataset, image);
       const name = `${t(compositeName(image))}, ${place.label}, ${date}`;
       c.update({ detail: t('Opening the image from {date}', { date }) });
-      await addRasterSource(source, { name, bands: style.bands, style }, 'stac');
+      await addRasterSource(source, { name, bands: style.bands, style }, 'stac', aboutImage(item, dataset, style));
       const cover = Number(item.properties['eo:cloud_cover'] ?? 0).toFixed(1);
       const covered = place.boundary || place.bbox[2] - place.bbox[0] > 0.3 ? turf.booleanContains(turf.feature(item.geometry) as never, turf.bboxPolygon(place.bbox)) : true;
       c.update({ layer: name });
@@ -309,41 +321,90 @@ export const ACTIONS: Action[] = [
     required: ['query', 'as'],
     label: (a) => t('Load {kind}', { kind: [str(a.query) || t('geoservice'), str(a.canton)].filter(Boolean).join(', ') }),
     async run(a, c) {
-      const owner = ownerIn(str(a.canton)) ?? null;
-      const wanted = a.as === 'data' || a.as === 'layer' ? a.as : 'background';
+      const wanted: Use = a.as === 'data' || a.as === 'layer' ? a.as : 'background';
+      const query = str(a.query);
       c.update({ detail: t('Searching the geoservices'), fraction: null });
-      const place = a.area ? await resolvePlace(str(a.area), c.signal) : null;
-      const { hits, as, note: found } = await findService({ query: str(a.query), owner, as: wanted, url: str(a.url) || undefined, near: useMap.getState().view.center });
+      const { view } = useMap.getState();
+      let place: Place | null = null;
+      try {
+        place = a.area ? await resolvePlace(str(a.area), c.signal) : null;
+      } catch (e) {
+        // What looked like a place belongs to the topic.
+        if (!a.phrase) throw e;
+        return await this.run({ ...a, query: a.phrase, phrase: undefined, area: undefined }, c);
+      }
+      const middle: [number, number] = place ? [(place.bbox[0] + place.bbox[2]) / 2, (place.bbox[1] + place.bbox[3]) / 2] : view.center;
+      const named = ownerIn(str(a.canton));
+      // Without a canton, it is the one of the place, or the one the map shows.
+      const owner = named ?? (!a.url && (place || view.zoom >= 8) ? await cantonAt(middle, c.signal) : null);
+      const exact = str(a.exact);
+      const match: Match = exact
+        ? { hits: (await loadCatalog()).filter((l) => layerKey(l) === exact).slice(0, 1).map((layer) => ({ layer, as: wanted })), sure: true, note: '' }
+        : await findService({ query, owner, as: wanted, url: str(a.url) || undefined, near: middle });
+      const choice = ({ layer: l, as }: Hit): Choice => ({
+        label: `${l.title}${l.owner ? `, ${ownerName(l.owner)}` : ''} (${as === 'data' ? t('data') : t('map')})`,
+        name: 'add_geoservice', args: { ...a, query: l.title, as, ...(a.url ? { url: a.url, query: l.name } : { exact: layerKey(l) }), ...(named || !owner ? {} : { canton: ownerName(owner), area: a.area ?? 'view' }) },
+      });
+      const others = (used?: Hit) => [...new Map(match.hits.filter((h) => h !== used && h.layer.title !== used?.layer.title).map((h) => [`${h.layer.title}${h.layer.owner}`, choice(h)])).values()];
+      if (!match.sure || !match.hits.length) {
+        // "Fruchtfolgeflächen und Grundwasserschutzzonen" are two datasets.
+        const both = query.split(/\s+(?:und|and)\s+/i);
+        if (both.length > 1 && !a.url && !exact) {
+          const each = await Promise.all(both.map((q) => findService({ query: q, owner, as: wanted, near: middle })));
+          if (each.every((m) => m.sure && m.hits.length)) {
+            const done: Result[] = [];
+            for (const q of both) done.push(await this.run({ ...a, query: q }, c));
+            return { text: done.map((r) => r.text).join('\n'), data: done.map((r) => r.data) };
+          }
+        }
+        // "Nutzungsplanung Riehen" ends in a place.
+        const tail = /^(.+?)\s+(\p{Lu}[\p{L}-]+)$/u.exec(query);
+        if (tail && !place && !a.url && !exact) {
+          const at = await resolvePlace(tail[2], c.signal).catch(() => null);
+          const there = at?.boundary && (await findService({ query: tail[1]!, owner: named, as: wanted, near: middle }));
+          if (there && there.sure && there.hits.length) return await this.run({ ...a, query: tail[1], area: tail[2] }, c);
+        }
+        const choices = others().slice(0, 5);
+        const kind = kindById(str(a.osm));
+        if (kind) choices.unshift({ label: `${getLanguage() === 'de' ? kind.de : kind.en} (OpenStreetMap)`, name: 'load_osm', args: { kind: kind.id, area: a.osm_area } });
+        throw new Unsure(sentences(t('No dataset called "{query}" was found{where}.', { query, where: owner ? ` (${ownerName(owner)})` : '' }), match.note, choices.length ? t('Did you mean one of these?') : t('Try another word, or search under Geoservices.')) + (choices.length ? '' : '.'), choices);
+      }
       let problem: unknown;
       const down = new Set<string>();
-      for (const hit of hits) {
-        if (down.has(new URL(hit.url).host)) continue;
+      for (const hit of match.hits) {
+        const { layer: l, as } = hit;
+        const host = new URL(l.url).host;
+        if (down.has(host)) continue;
         c.signal.throwIfAborted();
-        const title = [hit.title, hit.owner && ownerName(hit.owner)].filter(Boolean).join(', ');
-        c.update({ label: t('Load {kind}', { kind: title }), detail: new URL(hit.url).host, fraction: null });
-        const box = place ? (place.view ? null : place.bbox) : owner ? CANTON_BOX(owner) : null;
+        c.update({ label: t('Load {kind}', { kind: [l.title, l.owner && ownerName(l.owner)].filter(Boolean).join(', ') }), detail: host, fraction: null });
+        const box = place ? (place.view ? null : place.bbox) : named ? CANTON_BOX(named) : null;
+        const only = as !== wanted && wanted === 'data' ? t('This is only published as a map image, not as data.') : '';
         try {
           if (as === 'data') {
             if (box) fitBounds(box);
-            const area = place?.area ?? (owner || a.url ? null : viewPlace().area);
-            const { layer, note } = await addServiceData(hit, {
-              area, signal: c.signal,
+            // A service for all of Switzerland is cut to the canton that was asked for.
+            const canton = named?.startsWith('KT_') && l.owner !== named ? await resolvePlace(`Kanton ${ownerName(named)}`, c.signal) : null;
+            const area = place?.area ?? canton?.area ?? (named || a.url ? null : viewPlace().area);
+            const { layer, note } = await addServiceData(l, {
+              area, signal: c.signal, place: canton?.label,
               onProgress: (n, total, name) => c.update({ detail: total ? t('{n} of {total}', { n: num(n), total: objects(total) }) : objects(n), fraction: total ? n / total : null, layer: name }),
             });
             c.update({ layer: layer.name });
             const sum = totals(layer.data);
-            return { text: sentences(objects(sum.count), note, found), data: { ...about(layer), ...sum, source: hit.url, note: [note, found].filter(Boolean).join(' ') } };
+            const where = !named && (!place || place.view) && !a.url ? t('in the map view') : '';
+            return { text: sentences([objects(sum.count), where].filter(Boolean).join(' '), note), data: { ...about(layer), ...sum, source: l.url, note }, choices: others(hit).slice(0, 3) };
           }
-          const { layer, note } = await addServiceMap(hit, { background: as === 'background', target: box, signal: c.signal });
+          const { layer, note } = await addServiceMap(l, { background: as === 'background', target: box, signal: c.signal });
           c.update({ layer: layer.name });
           return {
-            text: sentences(`${as === 'background' ? t('Background map') : t('Map image')}, ${hit.service} ${new URL(hit.url).host}`, note, found),
-            data: { layer: layer.name, shown_as: as, service: hit.service, source: hit.url, note: [found, note].filter(Boolean).join(' ') },
+            text: sentences(`${as === 'background' ? t('Background map') : t('Map image')}, ${l.service} ${host}`, only, note, match.note),
+            data: { layer: layer.name, shown_as: as, service: l.service, source: l.url, note: [only, match.note, note].filter(Boolean).join(' ') }, choices: others(hit).slice(0, 3),
           };
         } catch (e) {
           c.signal.throwIfAborted();
           problem ??= e;
-          down.add(new URL(hit.url).host);
+          // An empty layer says nothing about the server.
+          if (!(e instanceof NothingHere)) down.add(host);
         }
       }
       throw problem;
@@ -419,7 +480,7 @@ export const ACTIONS: Action[] = [
       };
       const features = layer.data.features.filter((f) => test(f.properties?.[field]));
       if (!features.length) throw new Error(t('No object matches this condition.'));
-      const result = addVector({ type: 'FeatureCollection', features }, { name: `${layer.name}: ${field} ${str(a.operator)} ${wanted}`, origin: 'tool' });
+      const result = addVector({ type: 'FeatureCollection', features }, { name: `${layer.name}: ${field} ${str(a.operator)} ${wanted}`, origin: 'tool', provenance: selectedFrom(layer) });
       c.update({ layer: result.name });
       return { text: t('{n} of {total}', { n: num(features.length), total: objects(layer.data.features.length) }), data: about(result) };
     },
@@ -504,7 +565,17 @@ export const ACTIONS: Action[] = [
         zoomTo({ layer: layer.id });
         return { text: t('Done'), data: { ok: true } };
       }
-      const place = await resolvePlace(str(a.target), c.signal);
+      const target = str(a.target);
+      // "Zeige X" may name a place or a dataset. An article speaks for a dataset, a town or region for a place.
+      const topic = a.or_data === true && !ownerIn(target);
+      const place = topic && a.article === true ? null : await resolvePlace(target, c.signal).catch((e: unknown) => {
+        if (topic) return null;
+        throw e;
+      });
+      if (topic && !(place?.view || /^(place|boundary|natural|waterway|landuse|tourism|railway|aeroway|leisure)$/.test(place?.category ?? ''))) {
+        return actionByName('add_geoservice')!.run({ query: target, as: 'layer' }, c);
+      }
+      if (!place) throw new Error(t('No place called "{place}" was found.', { place: target }));
       if (!place.view) fitBounds(place.bbox);
       return { text: place.label, data: { place: place.label, bbox: place.bbox } };
     },
@@ -517,7 +588,7 @@ export const ACTIONS: Action[] = [
       const place = await resolvePlace(str(a.place), c.signal);
       if (!place.boundary) throw new Error(t('No boundary was found for "{place}".', { place: place.label }));
       const name = `${t('Boundary')}, ${place.label}`;
-      const layer = addVector({ ...place.area, properties: { name: place.label, area_km2: Number((turf.area(place.area) / 1e6).toFixed(2)) } }, { name, origin: 'osm', style: { color: '#e2679a', fillOpacity: 0.08, lineWidth: 2 } });
+      const layer = addVector({ ...place.area, properties: { name: place.label, area_km2: Number((turf.area(place.area) / 1e6).toFixed(2)) } }, { name, origin: 'osm', metadata: OSM_SOURCE, style: { color: '#e2679a', fillOpacity: 0.08, lineWidth: 2 } });
       if (!place.view) fitBounds(place.bbox);
       c.update({ layer: name });
       return { text: formatArea(turf.area(place.area)), data: { ...about(layer), area_m2: Math.round(turf.area(place.area)) } };

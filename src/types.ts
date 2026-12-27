@@ -15,11 +15,36 @@ export interface VectorStyle {
   color: string;
   /** Property that drives the colour, or null for a single colour. */
   colorBy: string | null;
+  /** Colors set by hand for single values of `colorBy`. */
+  colors?: Record<string, string>;
   ramp: RampName;
   radius: number;
   lineWidth: number;
   fillOpacity: number;
   renderer: VectorRenderer;
+}
+
+/** Where to read about a dataset. */
+export interface Metadata {
+  url: string;
+  /** The publisher's page, a search in the national catalogue, or the source as a whole. */
+  kind: 'page' | 'search' | 'source';
+}
+
+/** What a layer is: published data as it came, or something made from it. */
+export type SourceKind = 'official' | 'open' | 'external' | 'own' | 'processed' | 'ai';
+export interface Source { name: string; kind: SourceKind }
+export interface Provenance {
+  kind: SourceKind;
+  publisher?: string;
+  /** Only some of the published objects are loaded. */
+  partial?: boolean;
+  /** Layers it was made from. */
+  from?: Source[];
+  /** Set when a script made it. */
+  code?: Language;
+  /** How AI was involved: a model processed the data, a model wrote the code, or an input was already AI-processed. */
+  ai?: 'model' | 'code' | 'input';
 }
 
 interface LayerBase {
@@ -31,6 +56,9 @@ interface LayerBase {
   visible: boolean;
   opacity: number;
   bbox: BBox | null;
+  /** Official description of the data. Own files and results have none. */
+  metadata?: Metadata | null;
+  provenance: Provenance;
   /** Where the layer came from, shown in the inspector. */
   origin: 'python' | 'sql' | 'file' | 'stac' | 'tool' | 'sample' | 'osm' | 'service';
 }

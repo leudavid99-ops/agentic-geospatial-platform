@@ -2,64 +2,90 @@ import { fold } from '../agent/osmKinds.ts';
 import { t } from '../i18n.ts';
 import { backgroundFor, searchCatalog } from './catalog.ts';
 import { listLayers } from './ows.ts';
+import { cantonOfCity } from './owners.ts';
 import type { ServiceLayer, ServiceType } from './types.ts';
 
 export type Use = 'background' | 'layer' | 'data';
-const SERVICES: Record<Use, ServiceType[]> = { background: ['WMTS', 'WMS'], layer: ['WMTS', 'WMS'], data: ['WFS'] };
+export interface Hit { layer: ServiceLayer; as: Use }
+export interface Match {
+  /** Best first. The others are tried if a service does not answer. */
+  hits: Hit[];
+  /** False when nothing fits well, so a person should choose. */
+  sure: boolean;
+  note: string;
+}
+const MAPS: ServiceType[] = ['WMTS', 'WMS'];
 
-/** The best layers for a request, best first. The others are tried if a service does not answer. */
+/** The layers that fit a request, from the canton first, then from geodienste.ch and the Confederation, which cover all cantons. */
 export async function findService({ query, owner, as, url, near }: {
   query: string; owner: string | null; as: Use; url?: string; near?: [number, number];
-}): Promise<{ hits: ServiceLayer[]; as: Use; note: string }> {
+}): Promise<Match> {
   if (url) return fromAddress(url, query, as);
   if (as !== 'data') {
     const ready = backgroundFor(query, owner);
-    if (ready) return { hits: [ready], as, note: '' };
+    if (ready) return { hits: [{ layer: ready, as }], sure: true, note: '' };
     const national = owner?.startsWith('KT_') && backgroundFor(query, null);
-    if (national) return { hits: [national], as, note: t('There is no ready-made map for this canton, so this is the one from swisstopo.') };
+    if (national) return { hits: [{ layer: national, as }], sure: true, note: t('There is no ready-made map for this canton, so this is the one from swisstopo.') };
   }
-  const services = SERVICES[as];
-  const search = (o: string | null, s: ServiceType[]) => searchCatalog({ query, owner: o, services: s, near: o ? undefined : near, limit: 12 }).then((r) => spread(r.hits));
-  let hits = await search(owner, services);
-  if (hits.length) return { hits, as, note: others(hits) };
-  if (as === 'data') {
-    hits = await search(owner, SERVICES.layer);
-    if (hits.length) return { hits, as: 'layer', note: t('This is only published as a map image, not as data.') };
+  const canton = owner && cantonOfCity(owner);
+  const publishers = canton ? [owner, canton, 'Geodienste', 'Bund'] : owner && !owner.startsWith('KT_') ? [owner] : [...(owner ? [owner] : []), 'Geodienste', 'Bund'];
+  const kinds: [Use, ServiceType[]][] = as === 'data' ? [['data', ['WFS']], ['layer', MAPS]] : [[as, MAPS], ['data', ['WFS']]];
+  const sure: Hit[] = [];
+  const guesses: Hit[] = [];
+  // Parts of a canton that is published one municipality at a time.
+  const parts: Hit[] = [];
+  for (const [use, services] of kinds) {
+    for (const publisher of publishers) {
+      const found = await searchCatalog({ query, owner: publisher, services, near: publisher === owner || publisher === canton ? undefined : near, limit: 12 });
+      (!found.sure ? guesses : publisher === owner && inSeries(found.hits) ? parts : sure).push(...spread(found.hits).map((layer) => ({ layer, as: use })));
+    }
   }
-  // geodienste.ch carries the same topics for all cantons.
-  if (owner?.startsWith('KT_')) {
-    hits = await search('Geodienste', services);
-    if (hits.length) return { hits, as, note: '' };
+  if (sure.length) return { hits: [...sure, ...parts], sure: true, note: '' };
+  guesses.unshift(...parts);
+  if (!owner || guesses.length < 3) {
+    const found = await searchCatalog({ query, services: as === 'data' ? undefined : MAPS, near, limit: 12 });
+    const hits = spread(found.hits).map((layer): Hit => ({ layer, as: layer.service === 'WFS' ? 'data' : as === 'background' ? as : 'layer' }));
+    if (found.sure && !owner) return { hits, sure: true, note: '' };
+    guesses.push(...hits);
   }
-  throw new Error(t('No geoservice was found for "{query}".', { query }));
+  return { hits: guesses, sure: false, note: '' };
 }
 
-/** The runners-up by name, because a topic often has several layers. */
-function others(hits: ServiceLayer[]): string {
-  const names = [...new Set(hits.map((h) => h.title))].slice(1, 4);
-  return names.length ? t('Also available: {names}.', { names: names.join(', ') }) : '';
+/** True for "Zonenplan, Altendorf, Grundnutzung", "Zonenplan, Arth, Grundnutzung" and so on. */
+function inSeries(hits: ServiceLayer[]): boolean {
+  const count = new Map<string, number>();
+  for (const { title } of hits.slice(0, 8)) {
+    const p = title.split(/\s*[,|:/]\s*|\s+-\s+/);
+    if (p.length < 3) continue;
+    for (let i = 1; i < p.length; i++) {
+      const key = p.with(i, '*').join('|');
+      count.set(key, (count.get(key) ?? 0) + 1);
+    }
+  }
+  return Math.max(0, ...count.values()) >= 5;
 }
 
-/** At most three layers per server, so one server that is down does not use up all attempts. */
+/** Few layers per server, so one server that is down does not use up all attempts. */
 function spread(hits: ServiceLayer[]): ServiceLayer[] {
   const count = new Map<string, number>();
+  const titles = new Set<string>();
   return hits.filter((h) => {
     const host = new URL(h.url).host;
     count.set(host, (count.get(host) ?? 0) + 1);
-    return count.get(host)! <= 3;
+    const again = titles.has(h.title);
+    titles.add(h.title);
+    return !again && count.get(host)! <= 4;
   }).slice(0, 5);
 }
 
-async function fromAddress(url: string, query: string, as: Use): Promise<{ hits: ServiceLayer[]; as: Use; note: string }> {
+async function fromAddress(url: string, query: string, as: Use): Promise<Match> {
   const layers = await listLayers(url);
   const key = fold(query).trim();
   const inUrl = /[?&](?:layers?|typenames?)=([^&]+)/i.exec(url)?.[1];
   const name = inUrl && decodeURIComponent(inUrl);
   const chosen = layers.find((l) => l.name === name || l.name === query || (key && fold(l.title) === key))
     ?? (key ? layers.find((l) => fold(`${l.title} ${l.name}`).includes(key)) : undefined) ?? (layers.length === 1 ? layers[0] : undefined);
-  if (!chosen) {
-    const some = layers.slice(0, 15).map((l) => l.title).join(', ');
-    throw new Error(t('This service has {n} layers. Name one of them, or open the address under Geoservices: {names}.', { n: layers.length, names: some + (layers.length > 15 ? ' …' : '') }));
-  }
-  return { hits: [chosen], as: chosen.service === 'WFS' ? 'data' : as === 'data' ? 'layer' : as, note: '' };
+  const hit = (layer: ServiceLayer): Hit => ({ layer, as: layer.service === 'WFS' ? 'data' : as === 'data' ? 'layer' : as });
+  if (chosen) return { hits: [hit(chosen)], sure: true, note: '' };
+  return { hits: layers.slice(0, 6).map(hit), sure: false, note: t('This service has {n} layers. Under Geoservices you can see all of them.', { n: layers.length }) };
 }

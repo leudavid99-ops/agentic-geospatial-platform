@@ -1,5 +1,5 @@
 import type { Geometry } from 'geojson';
-import type { BBox, RasterSource, RasterStyle } from '../types.ts';
+import type { BBox, Metadata, Provenance, RasterSource, RasterStyle } from '../types.ts';
 
 export type CatalogId = 'earth-search' | 'planetary-computer';
 export interface StacAsset {
@@ -16,6 +16,16 @@ export interface StacItem {
   assets: Record<string, StacAsset>;
   links?: { rel: string; href: string }[];
 }
+/** The catalogue's own record of an image, with date, cloud and processing. */
+const recordOf = (item: StacItem): Metadata | undefined => {
+  const url = item.links?.find((l) => l.rel === 'self')?.href;
+  return url ? { url, kind: 'page' } : undefined;
+};
+/** The image as the space agency publishes it, or an index calculated from its bands. */
+export const aboutImage = (item: StacItem, dataset: Dataset, style: { mode?: string }): { metadata?: Metadata; provenance: Provenance } => ({
+  metadata: recordOf(item),
+  provenance: style.mode === 'normalized-difference' ? { kind: 'processed', publisher: dataset.label } : { kind: 'open', publisher: dataset.label },
+});
 export interface Dataset {
   id: string;
   label: string;

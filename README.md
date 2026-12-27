@@ -71,12 +71,26 @@ Quit the Ollama app first if it is already running. Replace the address with you
 
 The model can load data and run the analysis tools by itself. Before it runs Python, it shows you the code and waits for your click.
 
+## Origin, metadata and color of a layer
+
+Every layer says what it is, in the chat answer and in the layer list:
+
+| Label | Meaning |
+| --- | --- |
+| Official, unchanged | From a canton, the Confederation, geodienste.ch or a city, with shape and attributes as published. "Selection" is added when only some of the objects are loaded. |
+| Open data | Public but not official, such as OpenStreetMap and satellite images |
+| Processed, no AI | Calculated here, such as a buffer, an intersection or a query |
+| Processed with AI | A model took part, an AI model wrote the code, or an input was already processed with AI |
+| Own data, Outside service | Your files, and addresses whose publisher the app does not know |
+
+For Python, the app recognizes AI by the packages the code uses and by calls to the segmentation backend. It cannot see into other code. The info button opens the publisher's metadata, or a search on geocat.ch if the publisher links none. Click the color swatch to set a color by eye, by RGB or by hex code, also for single categories.
+
 ## Geoservices of the Swiss cantons
 
 There are three ways to them:
 
 - **The basemap menu** on the map lists ready-made backgrounds: aerial photos and base maps of the cantons that publish them, and the national maps of swisstopo for all others.
-- **Geoservices**, next to Layers, searches about 44,000 layers of all 26 cantons, the Confederation, geodienste.ch and some cities. Use a WMS or WMTS as **Background** or **Layer**, and load a WFS as data for the visible area. The same panel opens the address of any WMS, WMTS or WFS.
+- **Geoservices**, next to Layers, searches about 44,000 layers of all 26 cantons, the Confederation, geodienste.ch and some cities. Use a WMS or WMTS as **Background** or **Layer**, and load a WFS as data, for the whole canton you chose or else for the visible area. The same panel opens the address of any WMS, WMTS or WFS.
 - **The chat**: "Zeige die Gefahrenkarte vom Kanton Uri", "Lade Fruchtfolgeflächen vom Kanton Zürich als Daten", or an address with "als Hintergrund". "Lade" prefers data, "Zeige" a map image.
 
 Services in the Swiss grid (LV95 and LV03) are drawn onto the web map in the browser. WFS data becomes a normal layer, so buffers, overlays and SQL work on it. Click a WMS layer to read its values.

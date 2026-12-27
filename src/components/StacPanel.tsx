@@ -2,7 +2,7 @@ import { Code2, Plus, SquareDashed } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { addRasterSource } from '../engine/bridge.ts';
 import { fitBounds } from '../geo/mapController.ts';
-import { COMPOSITES, compose, compositeName, DATASETS, pythonFor, searchItems, thumbnailOf, type CompositeId, type Dataset, type StacItem } from '../stac/stac.ts';
+import { COMPOSITES, compose, compositeName, DATASETS, pythonFor, aboutImage, searchItems, thumbnailOf, type CompositeId, type Dataset, type StacItem } from '../stac/stac.ts';
 import { t } from '../i18n.ts';
 import { useMap } from '../store/map.ts';
 import { errorText, notify } from '../store/workspace.ts';
@@ -41,7 +41,7 @@ export function StacPanel() {
       const { source, style } = compose(item, dataset, composite);
       const label = t(compositeName(composite));
       const name = `${label} ${(item.properties.datetime ?? '').slice(0, 10)} ${item.id.split('_')[1] ?? ''}`.trim();
-      await addRasterSource(source, { name, bands: style.bands, style }, 'stac');
+      await addRasterSource(source, { name, bands: style.bands, style }, 'stac', aboutImage(item, dataset, style));
     } catch (e) {
       notify(errorText(e), 'error');
     }

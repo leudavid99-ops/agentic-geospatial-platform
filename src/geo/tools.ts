@@ -2,7 +2,8 @@ import * as turf from '@turf/turf';
 import Flatbush from 'flatbush';
 import type { Feature, FeatureCollection, Geometry, LineString, MultiPolygon, Polygon, Position } from 'geojson';
 import { getLanguage, t } from '../i18n.ts';
-import { addVector } from '../store/layers.ts';
+import { addVector, useLayers } from '../store/layers.ts';
+import { derivedFrom, selectedFrom } from './provenance.ts';
 import type { VectorLayer } from '../types.ts';
 import { Pace } from './pace.ts';
 
@@ -39,7 +40,23 @@ const parts = (f: Feature) => turf.flatten(f as Feature<Polygon>).features as Fe
 
 export function unionAll(polygons: Area[]): Area | null {
   if (polygons.length < 2) return polygons[0] ?? null;
-  return turf.union(turf.featureCollection(polygons)) as Area | null;
+  return overlay('union', polygons);
+}
+
+/**
+ * Union, intersection or difference of polygons. The library now and then fails on corners that almost
+ * coincide. Moving all corners to a grid of a centimetre, then a decimetre, solves that.
+ */
+export function overlay(how: 'union' | 'intersect' | 'difference', polygons: Area[]): Area | null {
+  for (const digits of [null, 7, 6]) {
+    const input = digits === null ? polygons : polygons.map((p) => turf.truncate(p, { precision: digits, coordinates: 2 }));
+    try {
+      return turf[how](turf.featureCollection(input)) as Area | null;
+    } catch (e) {
+      if (digits === 6) throw new Error(t('Two shapes could not be combined because their outlines are damaged.'), { cause: e });
+    }
+  }
+  return null;
 }
 
 /** Finds items by bounding box. */
@@ -97,8 +114,7 @@ export function cut(part: Feature, test: AreaTest, inside: boolean): Feature[] {
   const [px, py] = [(e - w) * 0.2 + 1e-6, (n - s) * 0.2 + 1e-6];
   const near = turf.bboxClip(test.area, [w - px, s - py, e + px, n + py]) as Area;
   if (!near.geometry.coordinates.flat(2).length) return inside ? [] : [part];
-  const pair = turf.featureCollection([part as Area, near]);
-  const result = inside ? turf.intersect(pair) : turf.difference(pair);
+  const result = overlay(inside ? 'intersect' : 'difference', [part as Area, near]);
   return result ? [result] : [];
 }
 
@@ -287,8 +303,10 @@ export async function applyTool(id: ToolId, layer: VectorLayer, o: ToolOptions, 
   const label = t(TOOLS.find((x) => x.id === id)!.label);
   const title = name ?? `${layer.name} ${label.toLowerCase()}`;
   const style = id === 'count' ? { colorBy: 'count', ramp: 'viridis' as const, fillOpacity: 0.6 } : {};
+  // Objects picked by distance stay as they were. Everything else makes new shapes or attributes.
+  const provenance = id === 'near' ? selectedFrom(layer) : derivedFrom([layer, o.other && useLayers.getState().layers.find((l) => l.kind === 'vector' && l.data === o.other)]);
   let shown: VectorLayer | undefined;
-  const show = (features: Feature[]) => (shown = addVector({ type: 'FeatureCollection', features }, { name: title, origin: 'tool', style }));
+  const show = (features: Feature[]) => (shown = addVector({ type: 'FeatureCollection', features }, { name: title, origin: 'tool', style, provenance }));
   const data = await runToolLive(id, layer.data, o, {
     signal: live.signal,
     onProgress: (features, done, total) => {

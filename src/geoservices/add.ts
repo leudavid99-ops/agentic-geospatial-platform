@@ -2,16 +2,22 @@ import * as turf from '@turf/turf';
 import type { Feature } from 'geojson';
 import type { BasemapId } from '../config.ts';
 import { fitBounds, settled, zoomMap } from '../geo/mapController.ts';
+import { isPublicBody } from '../geo/provenance.ts';
 import type { Area } from '../geo/tools.ts';
 import { t } from '../i18n.ts';
-import { addTiles, addVector, removeBackground } from '../store/layers.ts';
+import { addTiles, addVector, patchLayer, removeBackground } from '../store/layers.ts';
 import { useMap } from '../store/map.ts';
-import type { BBox, TileLayer, TileSource, VectorLayer } from '../types.ts';
+import type { BBox, Provenance, TileLayer, TileSource, VectorLayer } from '../types.ts';
+import { loadCatalog } from './catalog.ts';
+import { metadataOf } from './metadata.ts';
 import { wmsCrs, wmtsGrid } from './ows.ts';
 import { creditOf, ownerBox, ownerName } from './owners.ts';
 import { getMapUrl, mercatorBox, serviceTile } from './tiles.ts';
 import type { ServiceLayer } from './types.ts';
 import { loadWfs } from './wfs.ts';
+
+/** The service works but has no objects in the area. */
+export class NothingHere extends Error {}
 
 export const layerKey = (l: ServiceLayer) => `${l.service} ${l.url} ${l.name}`;
 export const layerTitle = (l: ServiceLayer) => (l.owner ? `${l.title}, ${ownerName(l.owner)}` : l.title);
@@ -67,8 +73,9 @@ export async function addServiceMap(l: ServiceLayer, { background, target, signa
   signal.throwIfAborted();
   const layer = addTiles({
     name: layerTitle(l), source, background, key: layerKey(l), legend: l.legend, bbox: bbox ?? (l.owner.startsWith('KT_') && !background ? ownerBox(l.owner) : null),
-    attribution: `© ${creditOf(l)}`,
+    attribution: `© ${creditOf(l)}`, metadata: metadataOf(l), provenance: provenanceOf(l),
   });
+  if (!l.metadata) void describe(layer.id, l);
   if (move) fitBounds(home);
   await settled();
 
@@ -93,20 +100,30 @@ export async function addServiceMap(l: ServiceLayer, { background, target, signa
   return { layer, note };
 }
 
+/** The ready-made backgrounds are not linked to the catalogue, so their description is looked up once they are on the map. */
+async function describe(id: string, l: ServiceLayer): Promise<void> {
+  const same = (await loadCatalog().catch(() => [])).find((e) => e.owner === l.owner && e.name === l.name && e.metadata);
+  if (same?.metadata) patchLayer(id, { metadata: same.metadata });
+}
+
+const provenanceOf = (l: ServiceLayer): Provenance => ({ kind: isPublicBody(l.owner) ? 'official' : 'external', publisher: creditOf(l) });
+
 const COLORS = ['#6fb7c9', '#e6c477', '#93c98a', '#d58fb0', '#a99ad8'];
 let color = 0;
 
 /** Loads a WFS layer as features the user can analyze. The layer grows on the map as pages arrive. */
-export async function addServiceData(l: ServiceLayer, { area, signal, onProgress }: {
+export async function addServiceData(l: ServiceLayer, { area, signal, onProgress, place }: {
   area: Area | null;
   signal: AbortSignal;
+  /** Added to the name when only a part of a nationwide layer is loaded. */
+  place?: string;
   onProgress?: (count: number, total: number | null, name: string) => void;
 }): Promise<{ layer: VectorLayer; note: string }> {
-  const name = layerTitle(l);
+  const name = place ? `${l.title}, ${place}` : layerTitle(l);
   const style = { color: COLORS[color++ % COLORS.length]!, lineWidth: 1.2, fillOpacity: 0.4 };
   let added = false;
-  const show = (features: Feature[]) => {
-    const layer = addVector({ type: 'FeatureCollection', features }, { name, origin: 'service', ...(added ? {} : { style }) });
+  const show = (features: Feature[], partial = true) => {
+    const layer = addVector({ type: 'FeatureCollection', features }, { name, origin: 'service', metadata: metadataOf(l), provenance: { ...provenanceOf(l), partial }, ...(added ? {} : { style }) });
     added = true;
     return layer;
   };
@@ -117,6 +134,6 @@ export async function addServiceData(l: ServiceLayer, { area, signal, onProgress
       onProgress?.(f.length, total, name);
     },
   });
-  if (!features.length) throw new Error(t('"{name}" has no objects here.', { name: l.title }));
-  return { layer: show(features), note };
+  if (!features.length) throw new NothingHere(t('"{name}" has no objects here.', { name: l.title }));
+  return { layer: show(features, !!area || !!note), note };
 }

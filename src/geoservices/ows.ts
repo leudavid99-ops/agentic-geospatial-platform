@@ -1,5 +1,6 @@
 import { t } from '../i18n.ts';
 import type { BBox, TileGrid } from '../types.ts';
+import { publishedMetadata } from './metadata.ts';
 import type { ServiceLayer, ServiceType } from './types.ts';
 
 /** Reading what a WMS, WMTS or WFS offers. */
@@ -72,6 +73,9 @@ export function serviceTypeOf(url: string): ServiceType | null {
   return m ? (m[1]!.toUpperCase() as ServiceType) : null;
 }
 
+const linkIn = (node: Element | undefined) =>
+  node && (node.getAttribute('xlink:href') ?? all(node, 'OnlineResource')[0]?.getAttribute('xlink:href') ?? node.textContent.trim());
+
 /** Everything a service offers, for an address the user entered. */
 export async function listLayers(url: string): Promise<ServiceLayer[]> {
   const guess = serviceTypeOf(url);
@@ -90,6 +94,7 @@ export async function listLayers(url: string): Promise<ServiceLayer[]> {
         return {
           service, name, title: text(n, 'Title') || name, owner, bbox,
           url: service === 'WMTS' ? url : serviceUrl(url),
+          metadata: publishedMetadata(linkIn(all(n, 'MetadataURL')[0]), text(n, 'Abstract')),
           legend: all(n, 'LegendURL')[0]?.getAttribute('xlink:href') ?? all(n, 'LegendURL')[0]?.getElementsByTagName('OnlineResource')[0]?.getAttribute('xlink:href') ?? null,
         };
       });

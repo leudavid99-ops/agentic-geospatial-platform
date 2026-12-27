@@ -1,16 +1,19 @@
-import { ChevronDown, ChevronUp, Eye, EyeOff, LocateFixed, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Eye, EyeOff, Info, LocateFixed, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { isPointLayer } from '../geo/features.ts';
 import { rangeOf, zoomToLayer } from '../geo/mapController.ts';
+import { explain } from '../geo/provenance.ts';
 import { rampCss, RAMPS } from '../geo/ramps.ts';
-import { symbologyOf } from '../geo/symbology.ts';
+import { OTHER, symbologyOf } from '../geo/symbology.ts';
 import { getLanguage, t } from '../i18n.ts';
 import { addSampleLayers } from '../samples/index.ts';
 import {
   isBackground, moveLayer, patchLayer, patchRasterStyle, patchVectorStyle, removeLayer, selectLayer, useLayers,
 } from '../store/layers.ts';
 import { errorText, notify, useWorkspace } from '../store/workspace.ts';
-import type { Layer, RampName, RasterLayer, TileLayer, VectorLayer, VectorRenderer } from '../types.ts';
+import type { Layer, Metadata, RampName, RasterLayer, TileLayer, VectorLayer, VectorRenderer } from '../types.ts';
+import { ProvenanceBadge } from './ProvenanceBadge.tsx';
+import { ColorPanel } from './ColorPanel.tsx';
 import { IconButton } from './ui.tsx';
 
 const RAMP_NAMES = Object.keys(RAMPS) as RampName[];
@@ -50,23 +53,53 @@ function swatch(layer: Layer): string {
   return s.color;
 }
 
+const LAYER = '\u0000layer';
+
+function MetadataLink({ url, kind }: Metadata) {
+  const label = kind === 'page' ? t('Open official metadata') : kind === 'search' ? t('Find metadata on geocat.ch') : t('Source and license');
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" className="btn-icon" title={label} aria-label={label} data-testid="metadata">
+      <Info size={16} strokeWidth={1.8} />
+    </a>
+  );
+}
+
 function LayerRow({ layer, open, first, last }: { layer: Layer; open: boolean; first: boolean; last: boolean }) {
+  // What the color panel is open for: the layer itself, or one value of a field.
+  const [coloring, setColoring] = useState<string | null>(null);
   return (
     <li className={`border-b border-line ${open ? 'bg-deep/50' : ''}`} data-testid="layer">
-      <div className="flex items-center gap-1.5 py-1.5 pr-1.5 pl-2">
+      <div className="flex items-center gap-1 py-1.5 pr-1.5 pl-2">
         <IconButton icon={layer.visible ? Eye : EyeOff} label={layer.visible ? t('Hide layer') : t('Show layer')} onClick={() => patchLayer(layer.id, { visible: !layer.visible })} />
-        <span className="h-4 w-5 shrink-0 rounded-sm" style={{ background: swatch(layer) }} />
-        <button
-          type="button" aria-expanded={open} onClick={() => selectLayer(open ? null : layer.id)}
-          className={`min-w-0 flex-1 truncate text-left font-medium ${layer.visible ? '' : 'text-soft'}`} title={layer.name}
-        >
-          {layer.name}
-        </button>
+        {layer.kind === 'vector' ? (
+          <button
+            type="button" className="h-4 w-5 shrink-0 cursor-pointer rounded-sm hover:outline-2 hover:outline-offset-1 hover:outline-ink" style={{ background: swatch(layer) }}
+            aria-label={t('Change color')} title={t('Change color')}
+            onClick={() => {
+              if (!open) selectLayer(layer.id);
+              setColoring(open && coloring === LAYER ? null : LAYER);
+            }}
+          />
+        ) : <span className="h-4 w-5 shrink-0 rounded-sm" style={{ background: swatch(layer) }} />}
+        <div className="min-w-0 flex-1">
+          <button
+            type="button" aria-expanded={open} data-layer-name onClick={() => selectLayer(open ? null : layer.id)}
+            className={`block w-full truncate text-left font-medium ${layer.visible ? '' : 'text-soft'}`} title={layer.name}
+          >
+            {layer.name}
+          </button>
+        </div>
+        {layer.metadata && <MetadataLink {...layer.metadata} />}
         <IconButton icon={LocateFixed} label={t('Zoom to layer')} disabled={!layer.bbox} onClick={() => zoomToLayer(layer.id)} />
         <IconButton icon={Trash2} label={t('Remove layer')} onClick={() => removeLayer(layer.id)} />
       </div>
+      <div className="-mt-1.5 flex pb-1.5 pl-16.5"><ProvenanceBadge provenance={layer.provenance} /></div>
       {open && (
         <div className="space-y-3 px-3 pb-3.5">
+          <div className="text-xs text-soft" data-testid="origin">
+            <span className="label">{t('Origin')}</span>
+            {explain(layer.provenance).map((line) => <p key={line} className="[overflow-wrap:anywhere]">{line}</p>)}
+          </div>
           <div className="flex items-end gap-2">
             <label className="flex-1">
               <span className="label">{t('Opacity')}, {Math.round(layer.opacity * 100)}%</span>
@@ -75,7 +108,7 @@ function LayerRow({ layer, open, first, last }: { layer: Layer; open: boolean; f
             <IconButton icon={ChevronUp} label={t('Move up')} disabled={first || isBackground(layer)} onClick={() => moveLayer(layer.id, -1)} />
             <IconButton icon={ChevronDown} label={t('Move down')} disabled={last} onClick={() => moveLayer(layer.id, 1)} />
           </div>
-          {layer.kind === 'vector' ? <VectorOptions layer={layer} /> : layer.kind === 'raster' ? <RasterOptions layer={layer} /> : <TileOptions key={layer.id} layer={layer} />}
+          {layer.kind === 'vector' ? <VectorOptions layer={layer} coloring={coloring} setColoring={setColoring} /> : layer.kind === 'raster' ? <RasterOptions layer={layer} /> : <TileOptions key={layer.id} layer={layer} />}
         </div>
       )}
     </li>
@@ -95,7 +128,7 @@ function RampPicker({ value, onChange }: { value: RampName; onChange: (r: RampNa
   );
 }
 
-function VectorOptions({ layer }: { layer: VectorLayer }) {
+function VectorOptions({ layer, coloring, setColoring }: { layer: VectorLayer; coloring: string | null; setColoring: (key: string | null) => void }) {
   const { style } = layer;
   const set = (s: Partial<VectorLayer['style']>) => patchVectorStyle(layer.id, s);
   const s = symbologyOf(layer);
@@ -118,25 +151,43 @@ function VectorOptions({ layer }: { layer: VectorLayer }) {
       <div className="flex items-end gap-2">
         <label className="min-w-0 flex-1">
           <span className="label">{style.renderer === 'standard' ? t('Color by') : t('Weight by')}</span>
-          <select className="field" value={style.colorBy ?? ''} onChange={(e) => set({ colorBy: e.target.value || null })}>
+          <select className="field" value={style.colorBy ?? ''} onChange={(e) => { setColoring(null); set({ colorBy: e.target.value || null, colors: {} }); }}>
             <option value="">{style.renderer === 'standard' ? t('Single color') : t('Number of points')}</option>
             {layer.fields.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
           </select>
         </label>
         {s.type === 'single' && style.renderer === 'standard' && (
-          <input type="color" aria-label={t('Layer color')} value={/^#[0-9a-f]{6}$/i.test(style.color) ? style.color : '#6fb7c9'} onChange={(e) => set({ color: e.target.value })} />
+          <button type="button" className="btn btn-line" aria-expanded={coloring === LAYER} onClick={() => setColoring(coloring === LAYER ? null : LAYER)}>
+            <span className="size-4 rounded-sm" style={{ background: s.color }} />{t('Color')}
+          </button>
         )}
       </div>
+      {coloring === LAYER && s.type === 'single' && style.renderer === 'standard' && <ColorPanel color={s.color} title={t('Layer color')} onChange={(color) => set({ color })} />}
+      {coloring === LAYER && (s.type !== 'single' || style.renderer !== 'standard') && (
+        <p className="text-xs text-soft">
+          {s.type === 'category' && style.renderer === 'standard' ? t('Click a color in the list to change it.') : t('This layer uses a color ramp.')}{' '}
+          <button type="button" className="text-shoal underline" onClick={() => set({ colorBy: null, colors: {}, renderer: 'standard' })}>{t('Use a single color')}</button>
+        </p>
+      )}
       {(s.type === 'numeric' || style.renderer !== 'standard') && <RampPicker value={style.ramp} onChange={(ramp) => set({ ramp })} />}
       {style.renderer === 'standard' && s.type === 'numeric' && (
         <div className="flex justify-between text-xs text-soft tabular-nums"><span>{num(s.min)}</span><span>{num(s.max)}</span></div>
       )}
       {style.renderer === 'standard' && s.type === 'category' && (
         <ul className="space-y-0.5 text-xs">
-          {s.entries.map((e) => (
-            <li key={e.label} className="flex items-center gap-2"><span className="size-3 shrink-0 rounded-sm" style={{ background: e.color }} /><span className="truncate">{e.label}</span></li>
+          {[...s.entries.map((e) => ({ key: e.label, ...e })), { key: OTHER, label: t('Other'), color: s.other }].map((e) => (
+            <li key={e.key}>
+              <button type="button" aria-expanded={coloring === e.key} title={t('Change color')} className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left hover:bg-raised" onClick={() => setColoring(coloring === e.key ? null : e.key)}>
+                <span className="size-3 shrink-0 rounded-sm" style={{ background: e.color }} /><span className={`truncate ${e.key === OTHER ? 'text-soft' : ''}`}>{e.label}</span>
+              </button>
+              {coloring === e.key && (
+                <ColorPanel
+                  color={e.color} title={e.label} onChange={(color) => set({ colors: { ...style.colors, [e.key]: color } })}
+                  onReset={style.colors?.[e.key] ? () => set({ colors: Object.fromEntries(Object.entries(style.colors!).filter(([k]) => k !== e.key)) }) : undefined}
+                />
+              )}
+            </li>
           ))}
-          <li className="flex items-center gap-2 text-soft"><span className="size-3 shrink-0 rounded-sm" style={{ background: s.other }} />{t('Other')}</li>
         </ul>
       )}
       <label className="block">

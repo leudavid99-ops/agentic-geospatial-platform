@@ -86,5 +86,5 @@ export async function ask(page, text, { timeout = 90_000 } = {}) {
     steps: await steps.evaluateAll((all) => all.map((s) => s.dataset.status)),
   };
 }
-export const layerNames = (page) => page.getByTestId('layer').locator('button[aria-expanded]').allInnerTexts();
+export const layerNames = (page) => page.getByTestId('layer').locator('[data-layer-name]').allInnerTexts();
 export const clear = (page) => page.getByRole('button', { name: 'Clear console' }).click().catch(() => {});
