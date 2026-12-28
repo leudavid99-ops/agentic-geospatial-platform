@@ -47,8 +47,8 @@ export async function loadCatalog(owner?: string | null): Promise<Entry[]> {
   });
   const entries = await loading;
   const live = askLive(entries);
-  // Whoever searches in one canton waits for its service, others only a moment.
-  const wait = LIVE.some((l) => l.owner === owner) ? 12_000 : owner ? 0 : 2500;
+  // Whoever searches in one canton waits for its service, others only a moment. The list of Basel-Stadt takes about 20 seconds.
+  const wait = LIVE.some((l) => l.owner === owner) ? 45_000 : owner ? 0 : 2500;
   await Promise.race([Promise.all(live.map((l) => l.done)), new Promise((done) => setTimeout(done, wait))]);
   return entries;
 }

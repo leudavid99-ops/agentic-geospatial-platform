@@ -45,7 +45,9 @@ export function collector(area: Area | null, place: Transform, signal: AbortSign
           continue;
         }
         if (points > MAX_POINTS) break;
-        const g = { ...f, type: 'Feature' as const, properties: plain(f.properties), geometry: moved(f.geometry, place) };
+        // A box that came along is still in the old coordinates, and would be trusted.
+        const { bbox: _, ...rest } = f;
+        const g = { ...rest, type: 'Feature' as const, properties: plain(f.properties), geometry: moved(f.geometry, place) };
         if (!inside || inside(g)) {
           features.push(g);
           eachPosition(g.geometry, () => points++);

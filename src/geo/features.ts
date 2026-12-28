@@ -20,6 +20,8 @@ export function toFeatureCollection(input: unknown): FC {
       type: 'FeatureCollection',
       features: (o.features as Feature<Geometry | null>[]).map((f) => ({
         ...f,
+        // A box that a file brings along can be wrong or in other coordinates, and Turf would trust it.
+        bbox: undefined,
         geometry: f.geometry ?? null,
         properties: f.properties ?? {},
       })),

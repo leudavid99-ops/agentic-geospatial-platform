@@ -32,9 +32,12 @@ export const collectionIn = (address: string) => {
   return id ? decodeURIComponent(id) : null;
 };
 
-/** Without a wish, some servers send a web page. */
+/**
+ * Without a wish, some servers send a web page. Asking for plain JSON also gets features. The service of Basel-Stadt
+ * answers with error 400 when GeoJSON is asked for anywhere else than for features.
+ */
 async function getJson<T>(url: string, signal?: AbortSignal, seconds?: number): Promise<T> {
-  const r = await fetchService(url, signal, seconds, 'application/geo+json, application/json');
+  const r = await fetchService(url, signal, seconds, 'application/json');
   if (!/html/i.test(r.headers.get('content-type') ?? '')) return (await r.json()) as T;
   const u = new URL(url);
   u.searchParams.set('f', 'json');
@@ -58,7 +61,7 @@ function collections(root: string): Promise<Collection[]> {
     all = (async () => {
       const out: Collection[] = [];
       for (let url: string | null = `${root}/collections`, pages = 0; url && pages < 50; pages++) {
-        const page: { collections?: Collection[]; links?: Link[] } = await getJson(url);
+        const page: { collections?: Collection[]; links?: Link[] } = await getJson(url, undefined, 60);
         if (!Array.isArray(page.collections)) throw new Error(t('This address is not a WMS, WMTS, WFS or OGC API.'));
         out.push(...page.collections);
         url = nextOf(page.links, url);
@@ -71,21 +74,42 @@ function collections(root: string): Promise<Collection[]> {
   return all;
 }
 
+/** One dataset, without reading the whole list, which takes Basel-Stadt about 20 seconds. Null if the service does not have it. */
+async function collectionOf(root: string, id: string, signal?: AbortSignal): Promise<Collection | null> {
+  try {
+    const c = await getJson<Collection>(`${root}/collections/${encodeURIComponent(id)}`, signal, 60);
+    return c.id === id ? c : null;
+  } catch (e) {
+    if (e instanceof HttpError && e.status >= 400 && e.status < 500) return null;
+    throw e;
+  }
+}
+
 /** Services that are not in the weekly list of geoservices. They are asked directly, so new datasets are there at once. */
 export const LIVE = [{ owner: 'KT_BS', root: 'https://api.geo.bs.ch/ogc/v1/wfs3' }];
 
-export async function listCollections(root: string, owner = LIVE.find((l) => l.root === root)?.owner ?? new URL(root).host): Promise<ServiceLayer[]> {
-  return (await collections(root)).filter((c) => !c.itemType || c.itemType === 'feature').map((c) => {
-    const b = c.extent?.spatial?.bbox?.[0] ?? [];
-    // With heights, a box has six numbers.
-    const box = b.length === 6 ? [b[0], b[1], b[3], b[4]] : b;
-    const usable = box.length === 4 && box.every((v) => Number.isFinite(v)) && box[0]! < box[2]! && box[1]! < box[3]! && Math.abs(box[0]!) <= 180 && Math.abs(box[3]!) <= 90;
-    const about = c.links?.find((l) => /^(?:describedby|about)$/.test(l.rel ?? '') && /html/.test(l.type ?? 'html'))?.href;
-    return {
-      service: 'WFS', api: true, url: root, name: c.id, title: c.title?.trim() || c.id, owner, bbox: usable ? (box as BBox) : null, legend: null,
-      metadata: publishedMetadata(about, c.description ?? ''),
-    };
-  });
+const ownerOf = (root: string) => LIVE.find((l) => l.root === root)?.owner ?? new URL(root).host;
+const holdsFeatures = (c: Collection) => !c.itemType || c.itemType === 'feature';
+
+export async function listCollections(root: string): Promise<ServiceLayer[]> {
+  return (await collections(root)).filter(holdsFeatures).map((c) => layerFrom(root, c));
+}
+/** The dataset with this name in a publisher's own service, or null. */
+export async function liveLayer(owner: string, name: string, signal: AbortSignal): Promise<ServiceLayer | null> {
+  const root = LIVE.find((l) => l.owner === owner)?.root;
+  const c = root ? await collectionOf(root, name, signal) : null;
+  return c && holdsFeatures(c) ? layerFrom(root!, c) : null;
+}
+function layerFrom(root: string, c: Collection): ServiceLayer {
+  const b = c.extent?.spatial?.bbox?.[0] ?? [];
+  // With heights, a box has six numbers.
+  const box = b.length === 6 ? [b[0], b[1], b[3], b[4]] : b;
+  const usable = box.length === 4 && box.every((v) => Number.isFinite(v)) && box[0]! < box[2]! && box[1]! < box[3]! && Math.abs(box[0]!) <= 180 && Math.abs(box[3]!) <= 90;
+  const about = c.links?.find((l) => /^(?:describedby|about)$/.test(l.rel ?? '') && /html/.test(l.type ?? 'html'))?.href;
+  return {
+    service: 'WFS', api: true, url: root, name: c.id, title: c.title?.trim() || c.id, owner: ownerOf(root), bbox: usable ? (box as BBox) : null, legend: null,
+    metadata: publishedMetadata(about, c.description ?? ''),
+  };
 }
 
 /** How exact the coordinates are, in decimals of a degree. */
@@ -102,7 +126,7 @@ const LIMITS = [5000, 1000, 100];
 
 /** Loads the objects of a collection in longitude and latitude, page by page. */
 export async function loadItems(layer: ServiceLayer, area: Area | null, { signal, onPart }: Job): Promise<Loaded> {
-  const collection = (await collections(layer.url)).find((c) => c.id === layer.name);
+  const collection = await collectionOf(layer.url, layer.name, signal);
   if (!collection) throw new Error(t('The service has no layer called "{name}" any more.', { name: layer.name }));
   // The national grid is more exact than degrees with few decimals, so it is used once a service offers it.
   const swiss = collection.crs?.find((c) => epsgOf(c) === 2056);

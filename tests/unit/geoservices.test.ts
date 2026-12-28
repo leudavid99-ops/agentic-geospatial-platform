@@ -93,12 +93,16 @@ describe('OGC API Features', () => {
   it('reads all pages and says what is rounded', async () => {
     const root = 'https://api.example.org/ogc/v1/wfs3';
     const asked: string[] = [];
-    const feature = (i: number) => ({ type: 'Feature', id: String(i), properties: { nr: `00${i}`, liste: [1, 2] }, geometry: i === 2 ? null : { type: 'Point', coordinates: [7.5 + i / 1e6, 47.500001] } });
-    vi.stubGlobal('fetch', (address: string) => {
+    const about = { id: 'a b', title: 'Wald', crs: ['http://www.opengis.net/def/crs/OGC/1.3/CRS84'], extent: { spatial: { bbox: [[7.5, 47.5, 7.7, 47.6]] } } };
+    const feature = (i: number) => ({ type: 'Feature', bbox: [2611000, 1267000, 2611001, 1267001], id: String(i), properties: { nr: `00${i}`, liste: [1, 2] }, geometry: i === 2 ? null : { type: 'Point', coordinates: [7.5 + i / 1e6, 47.500001] } });
+    vi.stubGlobal('fetch', (address: string, init?: RequestInit) => {
       const u = new URL(address);
+      // Basel-Stadt answers with an error when GeoJSON is asked for in its lists.
+      if (!u.pathname.endsWith('/items')) expect(JSON.stringify(init?.headers ?? {})).not.toContain('geo+json');
       asked.push(u.pathname + u.search);
       const json = (body: object, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
-      if (u.pathname.endsWith('/collections')) return json({ collections: [{ id: 'a b', title: 'Wald', crs: ['http://www.opengis.net/def/crs/OGC/1.3/CRS84'], extent: { spatial: { bbox: [[7.5, 47.5, 7.7, 47.6]] } } }] });
+      if (u.pathname.endsWith('/collections')) return json({ collections: [about] });
+      if (u.pathname.endsWith('/collections/a%20b')) return json(about);
       if (Number(u.searchParams.get('limit')) > 1000) return json({}, 400);
       const start = Number(u.searchParams.get('offset') ?? 0);
       const more = start + 2 < 5;
@@ -110,6 +114,7 @@ describe('OGC API Features', () => {
       expect(layer).toMatchObject({ name: 'a b', title: 'Wald', api: true, bbox: [7.5, 47.5, 7.7, 47.6] });
       const { features, note } = await loadItems(layer!, null, { signal: new AbortController().signal, onPart: () => {} });
       expect(features.map((f) => f.id)).toEqual(['0', '1', '3', '4']);
+      expect(features.some((f) => f.bbox)).toBe(false);
       expect(features[1]!.properties).toEqual({ nr: '001', liste: '[1,2]' });
       expect(note).toBe('1 objects without a shape are left out. The service rounds the coordinates to about 10 cm.');
       expect(asked.at(-1)).toBe('/ogc/v1/wfs3/collections/a%20b/items?limit=1000&offset=4');

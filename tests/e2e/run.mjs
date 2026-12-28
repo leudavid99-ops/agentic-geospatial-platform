@@ -22,6 +22,17 @@ const clickMap = async (page, x, y) => {
   await page.mouse.click(b.x + b.width * x, b.y + b.height * y);
   await page.waitForTimeout(120);
 };
+/** Degrees to the Swiss grid, exact to a metre, with the formula of swisstopo. */
+const lv95 = ([lng, lat]) => {
+  const [a, b] = [(lng * 3600 - 26782.5) / 1e4, (lat * 3600 - 169028.66) / 1e4];
+  return [2600072.37 + 211455.93 * a - 10938.51 * a * b - 0.36 * a * b * b - 44.54 * a ** 3, 1200147.07 + 308807.95 * b + 3745.25 * a * a + 76.63 * b * b - 194.56 * a * a * b + 119.79 * b ** 3];
+};
+/** Like the real service of Basel-Stadt, which refuses GeoJSON for anything but features. */
+const refused = (route, url) => {
+  const bad = !url.pathname.endsWith('/items') && /geo\+json/.test(route.request().headers()['accept'] ?? '');
+  if (bad) void route.fulfill({ status: 400, json: [{ code: 'Bad request error', description: 'Unsupported Content-Type: GEOJSON' }], headers: { 'access-control-allow-origin': '*' } });
+  return bad;
+};
 const shoot = (page, name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
 
 const tests = {
@@ -545,8 +556,10 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
       if (down) return route.abort();
       const u = new URL(route.request().url());
       const send = (json) => route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } });
-      if (u.pathname.endsWith('/collections')) {
-        return send({ collections: ['Statische Waldgrenzen', 'Testfl\u00e4chen'].map((title) => ({ id: title, title, description: '', crs: ['http://www.opengis.net/def/crs/OGC/1.3/CRS84'], extent: { spatial: { bbox: [[7.55, 47.51, 7.7, 47.61]] } } })) });
+      if (refused(route, u)) return;
+      if (!u.pathname.endsWith('/items')) {
+        const list = ['Statische Waldgrenzen', 'Testfl\u00e4chen'].map((title) => ({ id: title, title, description: '', crs: ['http://www.opengis.net/def/crs/OGC/1.3/CRS84'], extent: { spatial: { bbox: [[7.55, 47.51, 7.7, 47.61]] } } }));
+        return send(u.pathname.endsWith('/collections') ? { collections: list } : list.find((c) => c.id === decodeURIComponent(u.pathname.split('/').at(-1))));
       }
       const [limit, offset] = [Math.min(100, Number(u.searchParams.get('limit'))), Number(u.searchParams.get('offset') ?? 0)];
       const features = Array.from({ length: Math.max(0, Math.min(limit, 250 - offset)) }, (_, k) => ({ type: 'Feature', id: String(offset + k), properties: { nr: offset + k }, geometry: { type: 'Polygon', coordinates: [square(offset + k)] } }));
@@ -738,12 +751,18 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
       const text = (v) => (v < 0 ? 'Aus Datenschutzgründen nicht ausgewiesen' : String(v));
       const label = `${Math.floor(line / 5) + 1}.${(col % 9) + 1}.${String(i).padStart(3, '0')}`;
       return { type: 'Feature', id: String(i), properties: { 'Block ID': label.replaceAll('.', ''), 'Block Beschriftung': label, Seniorenanteil: Math.max(0, old), 'Seniorenanteil Beschriftung': text(Math.max(0, old)), 'Ausländeranteil': foreign, 'Ausländeranteil Beschriftung': text(foreign) },
-        geometry: { type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]] } };
+        bbox: [...lv95([x, y]), ...lv95([x + w, y + h])],
+        geometry: { type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]].map(lv95)] } };
     };
     await page.route(`${root}/**`, (route) => {
       const u = new URL(route.request().url());
       const send = (json) => route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } });
-      if (u.pathname.endsWith('/collections')) return send({ collections: [{ id, title, description: '', crs: ['http://www.opengis.net/def/crs/OGC/1.3/CRS84'], extent: { spatial: { bbox: [[7.55, 47.51, 7.7, 47.61]] } } }] });
+      if (refused(route, u)) return;
+      const about = { id, title, description: '', crs: ['http://www.opengis.net/def/crs/OGC/1.3/CRS84', 'http://www.opengis.net/def/crs/EPSG/0/2056'], extent: { spatial: { bbox: [[7.55, 47.51, 7.7, 47.61]] } } };
+      // The real list takes this long.
+      if (u.pathname.endsWith('/collections')) return setTimeout(() => void send({ collections: [about] }).catch(() => {}), 19_000);
+      if (u.pathname.endsWith(id)) return send(about);
+      assert.match(u.searchParams.get('crs') ?? '', /2056/);
       const [limit, offset] = [Math.min(1000, Number(u.searchParams.get('limit'))), Number(u.searchParams.get('offset') ?? 0)];
       return send({ type: 'FeatureCollection', features: Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, k) => feature(offset + k)), numberMatched: total, links: [] });
     });
@@ -807,10 +826,14 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
       return c.toDataURL('image/png').split(',')[1];
     }), 'base64');
     await page.route('https://wms.geo.bs.ch/**', (route) => route.fulfill({ body: picture, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } }));
-    await openPanel(page, 'Layers');
-    await page.getByTestId('layer').getByRole('button', { name: /^Remove/ }).click();
+    await page.reload();
+    await page.getByLabel('Message').waitFor();
+    await page.waitForTimeout(2500);
     await ask(page, 'Zeige die Karte Seniorenanteil vom Kanton Basel-Stadt als WMS');
     await openPanel(page, 'Tools');
+    await tool.getByRole('button', { name: 'Rectangle' }).click();
+    await clickMap(page, 0.4, 0.35);
+    await clickMap(page, 0.62, 0.65);
     const image = tool.getByRole('article', { name: /Seniorenanteil/ });
     await image.getByText(/map image/).waitFor();
     await shoot(page, 'statistics-wms');
