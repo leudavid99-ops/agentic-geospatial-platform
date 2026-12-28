@@ -1,6 +1,8 @@
 import * as turf from '@turf/turf';
 import type { Feature, FeatureCollection, Geometry, LineString, Polygon, Position } from 'geojson';
+import type { Field } from '../types.ts';
 import { areaOf, lengthOf } from './planar.ts';
+import { classRank, isWithheld, numberReader, numberSteps, type NumberOptions, type Numbers } from './statistics.ts';
 import { AreaTest, BoxIndex, cut, mergeSteps, parts, solid, type Area } from './tools.ts';
 
 /** Which objects count as selected: cut at the edge, whole if they touch it, or only those fully inside. */
@@ -12,6 +14,10 @@ export interface Selection {
   shown: FC;
   /** For each object in `shown`, the part of it inside the perimeter. */
   inside: Feature[];
+  /** For each of them, how much of the whole object that is, from 0 to 1. Always 1 when whole objects are shown. */
+  portions: number[];
+  /** The layer data the objects were picked from. */
+  source: FC;
   /** Objects in the whole layer. */
   total: number;
   /** True when at least one object was cut. */
@@ -40,6 +46,7 @@ export function* selectSteps(data: FC, area: Area, rule: PerimeterRule, out: Sel
   const test = new AreaTest(area);
   const [w, s, e, n] = turf.bbox(area) as [number, number, number, number];
   out.total = data.features.length;
+  out.source = data;
   for (const f of solid(data)) {
     yield;
     const [fw, fs, fe, fn] = turf.bbox(f) as [number, number, number, number];
@@ -63,11 +70,12 @@ export function* selectSteps(data: FC, area: Area, rule: PerimeterRule, out: Sel
       out.shown.features.push(inside);
     } else out.shown.features.push(f);
     out.inside.push(whole ? f : inside);
+    out.portions.push(whole || rule !== 'cut' ? 1 : size(inside) / size(f));
   }
 }
 /** One number to tell whether something was cut off. */
 const size = (f: Feature) => areaOf(f) + lengthOf(f) + parts(f).filter((p) => p.geometry.type === 'Point').length;
-export const emptySelection = (): Selection => ({ shown: { type: 'FeatureCollection', features: [] }, inside: [], total: 0, changed: false, damaged: 0 });
+export const emptySelection = (): Selection => ({ shown: { type: 'FeatureCollection', features: [] }, inside: [], portions: [], source: { type: 'FeatureCollection', features: [] }, total: 0, changed: false, damaged: 0 });
 
 export interface Row {
   /** Null for the whole layer. */
@@ -82,18 +90,18 @@ export interface Row {
 }
 export interface Report {
   total: Row;
-  /** One row per value of the chosen field, largest first. */
+  /** One row per value of the chosen field. Classes such as "20 - 40" are in order, all others start with the largest. */
   groups: Row[];
   /** Set when the field has too many values to list. */
   distinct: number;
-  numbers: { count: number; sum: number; mean: number; min: number; max: number } | null;
+  numbers: Numbers | null;
 }
 export const MAX_GROUPS = 200;
 /** A number field with more values than this is a measurement, not a category. */
 const MAX_NUMBER_GROUPS = 12;
 
 /** Evaluates a selection. Yields between small pieces of work. */
-export function* reportSteps(selection: Selection, perimeterArea: number, field: string | null): Generator<void, Report> {
+export function* reportSteps(selection: Selection, perimeterArea: number, field: string | null, fields: Field[] = [], options: NumberOptions = {}): Generator<void, Report> {
   const { inside } = selection;
   const total = yield* row(null, inside, perimeterArea);
   const report: Report = { total, groups: [], distinct: 0, numbers: null };
@@ -101,16 +109,17 @@ export function* reportSteps(selection: Selection, perimeterArea: number, field:
   const values = inside.map((f) => f.properties?.[field] as unknown);
   const present = values.filter((v) => v !== null && v !== undefined && v !== '');
   const numeric = present.length > 0 && present.every((v): v is number => typeof v === 'number' && Number.isFinite(v));
-  if (numeric) {
-    const v = present as number[];
-    const sum = v.reduce((a, b) => a + b, 0);
-    report.numbers = { count: v.length, sum, mean: sum / v.length, min: v.reduce((a, b) => Math.min(a, b)), max: v.reduce((a, b) => Math.max(a, b)) };
-  }
-  const groups = Map.groupBy(inside, (_, i) => (values[i] === null || values[i] === undefined ? '' : String(values[i])));
+  const read = numberReader(field, fields);
+  if (numeric) report.numbers = yield* numberSteps(inside, selection.portions, selection.source, field, fields, options);
+  const text = (f: Feature, i: number) => ((v) => (v === null || v === undefined ? '' : String(v)))(numeric ? read(f) : values[i]);
+  const groups = Map.groupBy(inside, text);
   report.distinct = groups.size;
   if (groups.size > (numeric ? MAX_NUMBER_GROUPS : MAX_GROUPS)) return report;
   for (const [value, members] of groups) report.groups.push(yield* row(value, members, perimeterArea));
   report.groups.sort((a, b) => b.area - a.area || b.length - a.length || b.count - a.count);
+  // Classes and numbers keep their natural order, with missing values last.
+  const ranks = new Map(report.groups.map((g) => [g.value, numeric ? (g.value ? Number(g.value) : null) : classRank(g.value ?? '')]));
+  if (report.groups.every((g) => !g.value || isWithheld(g.value) || ranks.get(g.value) !== null)) report.groups.sort((a, b) => (ranks.get(a.value) ?? Infinity) - (ranks.get(b.value) ?? Infinity));
   return report;
 }
 

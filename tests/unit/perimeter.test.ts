@@ -101,14 +101,14 @@ describe('evaluation', () => {
     expect(r.groups.map((g) => [g.value, g.count, Math.round(g.area)])).toEqual(expect.arrayContaining([['W2', 2, 5000], ['G', 1, 5000]]));
   });
   it('summarizes numbers', () => {
-    expect(report(zones, 'floors').numbers).toEqual({ count: 3, sum: 9, mean: 3, min: 2, max: 4 });
+    expect(report(zones, 'floors').numbers).toMatchObject({ kind: 'rate', count: 3, missing: 0, sum: null, min: 2, max: 4 });
   });
   it('writes a table that a spreadsheet cannot run', () => {
     const text = reportCsv(10_000, 400, [{ layer: { name: '=1+1', provenance: { kind: 'own' } }, field: 'zone', report: report(zones, 'zone') }]);
     const lines = text.trim().split('\r\n');
     expect(lines).toHaveLength(5);
     expect(lines[2]).toMatch(/^'=1\+1,/);
-    expect(new Set(lines.map((l) => l.split(',').length))).toEqual(new Set([12]));
+    expect(new Set(lines.map((l) => l.split(',').length))).toEqual(new Set([15]));
   });
 });
 

@@ -48,7 +48,7 @@ GeoAI Workbench is a static web app. Everything in the core path runs in the bro
 
 The perimeter is every shape drawn in one of the two perimeter modes. `store/perimeter.ts` turns it into an area and works out a selection for each visible vector layer, one object at a time. The layer store never changes: `layerInPerimeter` gives the map a copy with the selected objects, and `clipTile` cuts image tiles. Because of that, removing the perimeter restores everything, and Python, SQL and exports see full layers until someone keeps the selection as new layers.
 
-`geo/perimeter.ts` holds the selection and the evaluation, without any state. `geo/planar.ts` measures in LV95 inside Switzerland and on the ellipsoid elsewhere, because Turf's sphere is off by about 0.3 %.
+`geo/perimeter.ts` holds the selection and the evaluation, without any state. `geo/statistics.ts` works out the figures for numbers: it tells rates from amounts by the name of the field, skips codes such as -1 that publishers use for withheld values, and picks the field to show first. `components/LayerReport.tsx` shows them, and `components/StatChart.tsx` draws the charts as SVG. `geoservices/asData.ts` finds the data behind a map image and accepts only the same dataset name or title from the same publisher. `geo/planar.ts` measures in LV95 inside Switzerland and on the ellipsoid elsewhere, because Turf's sphere is off by about 0.3 %.
 
 ## Principles
 

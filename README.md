@@ -77,7 +77,10 @@ For a new site, an area development or a building project, open **Tools** and dr
 
 - **Only what is inside is shown.** Data layers, map images and satellite images end at the perimeter, and the map around it is dimmed or hidden. The background map stays for orientation. The layers themselves are not changed, so removing the perimeter brings everything back.
 - **You decide what happens at the edge**: cut objects, show them whole if they reach into the perimeter, or show only objects fully inside.
-- **The evaluation** lists for each visible data layer the number of objects, the area with its share of the perimeter, or the length. Choose an attribute, such as the type of zone, to break it down. Number attributes also get sum, average, minimum and maximum of the whole objects' values.
+- **The evaluation** lists for each visible data layer the number of objects, the area with its share of the perimeter, or the length. A chart appears right after drawing, for the attribute the dataset is most likely about, and you can choose another one.
+- **Charts and figures** cover only the area. Categories, such as the type of zone, get a bar each. Numbers get a distribution or one bar per object, with average, median and range, and the average of all loaded objects for comparison. A chart can be saved as an image.
+- **Rates are averaged, amounts are added up.** A share such as the percentage of senior citizens is never summed. Its average is weighted by the area inside, or by the number of residents if the dataset has it, and you can change that. Without residents it is an average over the objects, not over people. Amounts of objects cut at the edge count in proportion to their size inside, which makes the sum an estimate. Values withheld for privacy are left out and counted separately.
+- **Map images have no values.** If the publisher offers the same dataset as data, one button loads it and evaluates it.
 - **Keep the result** as new layers, or save the evaluation as CSV.
 
 In the chat, "Load all buildings in the perimeter" loads data for that area. Swiss areas and lengths are measured in LV95, all others on the WGS84 ellipsoid. Python and SQL see the full layers; keep the selection as new layers to work with it there.

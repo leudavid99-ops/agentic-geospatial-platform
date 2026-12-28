@@ -3,7 +3,7 @@
  * Pass names to run some of them: npm run test:e2e -- imports chat
  */
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { ask, clear, layerNames, open, openCode, openPanel, run, sample, serve, setCode, URL_ } from './harness.mjs';
 
@@ -301,7 +301,6 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     const [, notebook] = await save('Jupyter notebook');
     assert.equal(JSON.parse(notebook).nbformat, 4);
     if (process.env.SHOTS) {
-      const { writeFile } = await import('node:fs/promises');
       await writeFile(`${process.env.SHOTS}/export.ipynb`, notebook);
       await writeFile(`${process.env.SHOTS}/export.png`, png);
     }
@@ -672,9 +671,10 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     assert(r.steps.every((s) => s === 'done'), r.text);
     const buildings = tool.getByRole('article', { name: 'Buildings' });
     await buildings.getByText(/ha|m²/).first().waitFor();
-    const [inside, total] = (await buildings.getByText(/ of /).innerText()).replaceAll(',', '').match(/\d+/g).map(Number);
+    const [inside, total] = (await buildings.getByText(/^[\d,]+ of [\d,]+$/).innerText()).replaceAll(',', '').match(/\d+/g).map(Number);
     assert(inside > 0 && inside < total, `${inside} of ${total}`);
-    await buildings.getByRole('combobox').selectOption({ index: 1 });
+    await buildings.getByRole('combobox', { name: /Evaluate/ }).selectOption({ index: 1 });
+    await buildings.locator('[data-chart] svg').waitFor();
     await page.waitForTimeout(1500);
     await shoot(page, 'perimeter');
 
@@ -722,6 +722,111 @@ SELECT count(*) AS n FROM geoai_map.load_layer('cities');`);
     await openPanel(page, 'Tools');
     await tool.getByRole('button', { name: 'Remove perimeter' }).click();
     await size.waitFor({ state: 'detached' });
+  },
+  /** Statistics of a drawn area. The fields are those of the real dataset, the blocks and their values are made up. */
+  async statistics({ page }) {
+    const root = 'https://api.geo.bs.ch/ogc/v1/wfs3';
+    const title = 'Karten der öffentlichen Statistik - Bevölkerung - Seniorenanteil';
+    const id = 'ch.bs.karten_der_oeffentlichen_statistik_koes.bevoelkerung.seniorenanteil';
+    const total = 600;
+    const feature = (i) => {
+      const [col, line] = [i % 30, Math.floor(i / 30)];
+      const [x, y] = [7.565 + col * 0.0022, 47.535 + line * 0.0017];
+      const [w, h] = [0.0019, 0.0014];
+      const old = Math.round(1000 * (12 + 9 * Math.sin(col / 4) + 8 * Math.cos(line / 3) + ((i * 7919) % 13))) / 1000;
+      const foreign = i % 9 === 0 ? -1 : 20 + ((i * 31) % 40);
+      const text = (v) => (v < 0 ? 'Aus Datenschutzgründen nicht ausgewiesen' : String(v));
+      const label = `${Math.floor(line / 5) + 1}.${(col % 9) + 1}.${String(i).padStart(3, '0')}`;
+      return { type: 'Feature', id: String(i), properties: { 'Block ID': label.replaceAll('.', ''), 'Block Beschriftung': label, Seniorenanteil: Math.max(0, old), 'Seniorenanteil Beschriftung': text(Math.max(0, old)), 'Ausländeranteil': foreign, 'Ausländeranteil Beschriftung': text(foreign) },
+        geometry: { type: 'Polygon', coordinates: [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]] } };
+    };
+    await page.route(`${root}/**`, (route) => {
+      const u = new URL(route.request().url());
+      const send = (json) => route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } });
+      if (u.pathname.endsWith('/collections')) return send({ collections: [{ id, title, description: '', crs: ['http://www.opengis.net/def/crs/OGC/1.3/CRS84'], extent: { spatial: { bbox: [[7.55, 47.51, 7.7, 47.61]] } } }] });
+      const [limit, offset] = [Math.min(1000, Number(u.searchParams.get('limit'))), Number(u.searchParams.get('offset') ?? 0)];
+      return send({ type: 'FeatureCollection', features: Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, k) => feature(offset + k)), numberMatched: total, links: [] });
+    });
+    const r = await ask(page, 'Lade den Seniorenanteil vom Kanton Basel-Stadt');
+    assert.deepEqual(r.steps, ['done'], r.text);
+    await page.waitForTimeout(2000);
+    await openPanel(page, 'Tools');
+    const tool = page.getByRole('region', { name: 'Perimeter' });
+    await tool.getByRole('button', { name: 'Rectangle' }).click();
+    await clickMap(page, 0.4, 0.35);
+    await clickMap(page, 0.62, 0.65);
+
+    // The chart is there at once, for the field the dataset is about.
+    const report = tool.getByRole('article', { name: /Seniorenanteil/ });
+    await report.locator('[data-chart] svg').waitFor();
+    assert.equal(await report.getByRole('combobox', { name: /Evaluate/ }).inputValue(), 'Seniorenanteil');
+    const figures = report.getByTestId('perimeter-figures');
+    const bars = report.locator('[data-chart] g[role=img]');
+    const counted = async () => (await bars.evaluateAll((all) => all.map((b) => Number(/: ([\d,]+) object/.exec(b.getAttribute('aria-label'))[1])))).reduce((a, b) => a + b, 0);
+    const found = Number((await report.getByText(/ of 600/).innerText()).match(/\d+/)[0]);
+    assert(found > 12 && found < total, `${found} blocks`);
+    assert.equal(await counted(), found);
+    assert.match(await figures.innerText(), /Average\s+[\d.]+ %/);
+    assert.doesNotMatch(await figures.innerText(), /Sum/);
+    await bars.nth(2).hover();
+    await shoot(page, 'statistics');
+
+    await report.getByRole('radio', { name: 'Single objects' }).click();
+    await bars.first().waitFor();
+    assert.equal(await bars.count(), 10);
+    await report.getByRole('button', { name: /Show all/ }).click();
+    await bars.nth(10).waitFor();
+    assert.equal(await bars.count(), found);
+    await report.getByRole('radio', { name: 'Distribution' }).click();
+    const [saved] = await Promise.all([page.waitForEvent('download'), report.getByRole('button', { name: 'Save chart as an image' }).click()]);
+    const png = await readFile(await saved.path());
+    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+    if (process.env.SHOTS) await writeFile(`${process.env.SHOTS}/statistics-image.png`, png);
+
+    // Withheld values are said, not counted.
+    await report.getByRole('combobox', { name: /Evaluate/ }).selectOption('Ausländeranteil');
+    await report.getByText(/objects have no value/).waitFor();
+    assert.doesNotMatch(await figures.innerText(), /-1/);
+    await bars.first().waitFor();
+    assert(await counted() < found);
+
+    // Moving the area changes the figures.
+    const before = await figures.innerText();
+    await tool.getByRole('button', { name: 'Remove perimeter' }).click();
+    await tool.getByRole('button', { name: 'Polygon', exact: true }).click();
+    for (const [x, y] of [[0.3, 0.3], [0.45, 0.32], [0.4, 0.5], [0.4, 0.5]]) await clickMap(page, x, y);
+    await page.keyboard.press('Enter');
+    await figures.waitFor();
+    assert.notEqual(await figures.innerText(), before);
+
+    // The same dataset as a map image has no values, so the tool offers the data behind it.
+    const picture = Buffer.from(await page.evaluate(() => {
+      const c = Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+      const ctx = c.getContext('2d');
+      for (const [i, color] of ['#fde0c5', '#eb7f86', '#b05f8d'].entries()) { ctx.fillStyle = color; ctx.fillRect(i * 22, 0, 20, 60); }
+      return c.toDataURL('image/png').split(',')[1];
+    }), 'base64');
+    await page.route('https://wms.geo.bs.ch/**', (route) => route.fulfill({ body: picture, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } }));
+    await openPanel(page, 'Layers');
+    await page.getByTestId('layer').getByRole('button', { name: /^Remove/ }).click();
+    await ask(page, 'Zeige die Karte Seniorenanteil vom Kanton Basel-Stadt als WMS');
+    await openPanel(page, 'Tools');
+    const image = tool.getByRole('article', { name: /Seniorenanteil/ });
+    await image.getByText(/map image/).waitFor();
+    await shoot(page, 'statistics-wms');
+    await image.getByRole('button', { name: 'Load as data and evaluate' }).click();
+    await report.locator('[data-chart] svg').waitFor();
+    await openPanel(page, 'Layers');
+    assert.deepEqual(await layerNames(page), [`${title}, Basel-Stadt`]);
+    await openPanel(page, 'Tools');
+    await page.waitForTimeout(800);
+    await shoot(page, 'statistics-colors');
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByLabel('Language').selectOption('de');
+    await page.keyboard.press('Escape');
+    await report.getByText('Verteilung', { exact: true }).waitFor();
+    await page.waitForTimeout(500);
+    await shoot(page, 'statistics-german');
   },
 };
 
